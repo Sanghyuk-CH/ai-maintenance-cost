@@ -1,6 +1,8 @@
 # 고치는 비용
 
-Nolan Lawson 의 [The AI cost of JavaScript frameworks](https://nolanlawson.com/category/web/)는 같은 포켓몬 도감 앱을 프레임워크 12개로 **처음부터 만드는** 비용을 쟀다. 이 실험은 그 앱들을 **고치는** 비용을 잰다.
+이 실험을 정리한 글: [기다리지 않는 테스트 한 줄이 고치는 비용을 50% 올렸다](https://tomorrow-whatever.tistory.com/8)
+
+Nolan Lawson 의 [The AI cost of JavaScript frameworks](https://nolanlawson.com/2026/10/28/the-ai-cost-of-javascript-frameworks/)는 같은 포켓몬 도감 앱을 프레임워크 12개로 **처음부터 만드는** 비용을 쟀다. 이 실험은 그 앱들을 **고치는** 비용을 잰다.
 
 - 출발점: Lawson 의 에이전트가 만든 앱 ([결과 레포](https://github.com/nolanlawson/agent-framework-benchmark-results), `20261026`)
 - 프레임워크 6개 × 앱 3개 = 18회차: Next.js, React Router, SvelteKit, Vanilla, Hono+htmx, Angular
