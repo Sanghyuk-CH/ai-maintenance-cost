@@ -1,0 +1,98 @@
+{
+  "id": "angular-2",
+  "framework": "angular",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claudeVersion": "2.1.330 (Claude Code)",
+  "started": "2026-11-23T13:21:58.652Z",
+  "ended": "2026-11-23T13:24:29.283Z",
+  "timedOut": false,
+  "outcome": "success",
+  "costUSD": 0.78478,
+  "wallMin": 2.4917666666666665,
+  "turns": 19,
+  "tokens": {
+    "total": 836803,
+    "cacheRead": 772800,
+    "uncachedInput": 54142,
+    "output": 9861
+  },
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "toolCalls": {
+    "Bash": 18
+  },
+  "permissionDenials": 0,
+  "touchedOutsideApp": [],
+  "tests": {
+    "total": 70,
+    "passed": 70,
+    "failed": []
+  },
+  "code": {
+    "linesBefore": 2003,
+    "linesAfter": 2145,
+    "filesChanged": 11,
+    "added": 158,
+    "removed": 4,
+    "packageJsonChanged": false,
+    "files": [
+      {
+        "file": "src/app/app.routes.ts",
+        "added": 12,
+        "removed": 0
+      },
+      {
+        "file": "src/app/app.ts",
+        "added": 1,
+        "removed": 0
+      },
+      {
+        "file": "src/app/data/favorites.ts",
+        "added": 45,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/favorites/favorites-page.ts",
+        "added": 19,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home.html",
+        "added": 8,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home.ts",
+        "added": 19,
+        "removed": 3
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.html",
+        "added": 9,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.ts",
+        "added": 2,
+        "removed": 0
+      },
+      {
+        "file": "src/app/shared/models.ts",
+        "added": 4,
+        "removed": 0
+      },
+      {
+        "file": "src/server/loaders.ts",
+        "added": 17,
+        "removed": 0
+      },
+      {
+        "file": "src/styles.css",
+        "added": 22,
+        "removed": 1
+      }
+    ]
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "id": "angular-2",
+  "framework": "angular",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claudeVersion": "2.1.330 (Claude Code)",
+  "started": "2026-11-24T14:15:51.491Z",
+  "ended": "2026-11-24T14:18:46.728Z",
+  "timedOut": false,
+  "outcome": "success",
+  "costUSD": 0.9502364000000001,
+  "wallMin": 2.9076666666666666,
+  "turns": 19,
+  "tokens": {
+    "total": 999334,
+    "cacheRead": 922982,
+    "uncachedInput": 63438,
+    "output": 12914
+  },
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "toolCalls": {
+    "Bash": 17,
+    "Read": 1
+  },
+  "permissionDenials": 0,
+  "touchedOutsideApp": [],
+  "tests": {
+    "total": 70,
+    "passed": 70,
+    "failed": []
+  },
+  "code": {
+    "linesBefore": 2003,
+    "linesAfter": 2166,
+    "filesChanged": 11,
+    "added": 189,
+    "removed": 8,
+    "packageJsonChanged": false,
+    "files": [
+      {
+        "file": "src/app/app.routes.ts",
+        "added": 15,
+        "removed": 0
+      },
+      {
+        "file": "src/app/app.ts",
+        "added": 1,
+        "removed": 0
+      },
+      {
+        "file": "src/app/data/favorites.ts",
+        "added": 54,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/favorites/favorites-page.ts",
+        "added": 19,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home.html",
+        "added": 8,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home.ts",
+        "added": 26,
+        "removed": 7
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.html",
+        "added": 4,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.ts",
+        "added": 12,
+        "removed": 0
+      },
+      {
+        "file": "src/app/shared/models.ts",
+        "added": 5,
+        "removed": 0
+      },
+      {
+        "file": "src/server/loaders.ts",
+        "added": 13,
+        "removed": 0
+      },
+      {
+        "file": "src/styles.css",
+        "added": 32,
+        "removed": 1
+      }
+    ]
+  }
+}

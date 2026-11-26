@@ -1,0 +1,289 @@
+diff --git a/app/src/app/HomeView.tsx b/app/src/app/HomeView.tsx
+index 20a5152..859e5a5 100644
+--- a/app/src/app/HomeView.tsx
++++ b/app/src/app/HomeView.tsx
+@@ -12,7 +12,18 @@ type Option = { name: string; label: string };
+ const PAGE_SIZE = 48;
+ const SEARCH_DEBOUNCE_MS = 150;
+ 
+-type Filters = { q: string; type: string; generation: string; page: number };
++type Sort = '' | 'name-asc' | 'name-desc';
++const SORTS: { value: Sort; label: string }[] = [
++  { value: '', label: 'Dex number' },
++  { value: 'name-asc', label: 'Name (A–Z)' },
++  { value: 'name-desc', label: 'Name (Z–A)' },
++];
++
++type Filters = { q: string; type: string; generation: string; sort: Sort; page: number };
++
++function readSort(value: string | null): Sort {
++  return value === 'name-asc' || value === 'name-desc' ? value : '';
++}
+ 
+ function readFilters(params: URLSearchParams): Filters {
+   const page = parseInt(params.get('page') ?? '1', 10);
+@@ -20,6 +31,7 @@ function readFilters(params: URLSearchParams): Filters {
+     q: params.get('q') ?? '',
+     type: params.get('type') ?? '',
+     generation: params.get('generation') ?? '',
++    sort: readSort(params.get('sort')),
+     page: Number.isFinite(page) && page > 0 ? page : 1,
+   };
+ }
+@@ -29,6 +41,7 @@ function toQuery(f: Filters): string {
+   if (f.q.trim()) params.set('q', f.q.trim());
+   if (f.type) params.set('type', f.type);
+   if (f.generation) params.set('generation', f.generation);
++  if (f.sort) params.set('sort', f.sort);
+   if (f.page > 1) params.set('page', String(f.page));
+   const qs = params.toString();
+   return qs ? `/?${qs}` : '/';
+@@ -69,12 +82,23 @@ export function HomeView({
+ 
+   const humanized = useMemo(() => entries.map((e) => humanize(e[1]).toLowerCase()), [entries]);
+   const needle = query.trim().toLowerCase();
+-  const matches = entries.filter(
+-    (e, i) =>
+-      (!needle || humanized[i].includes(needle)) &&
+-      (!filters.type || e[2].includes(filters.type)) &&
+-      (!filters.generation || e[3] === filters.generation),
+-  );
++  const matches = entries
++    .map((e, i) => ({ e, i }))
++    .filter(
++      ({ e, i }) =>
++        (!needle || humanized[i].includes(needle)) &&
++        (!filters.type || e[2].includes(filters.type)) &&
++        (!filters.generation || e[3] === filters.generation),
++    );
++  if (filters.sort) {
++    // Code-point order on the humanized name, so server and browser agree; ties by dex number.
++    const dir = filters.sort === 'name-desc' ? -1 : 1;
++    matches.sort((a, b) => {
++      const x = humanized[a.i];
++      const y = humanized[b.i];
++      return x < y ? -dir : x > y ? dir : a.e[0] - b.e[0];
++    });
++  }
+ 
+   const pageCount = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+   const searching = needle !== filters.q.trim().toLowerCase();
+@@ -138,6 +162,20 @@ export function HomeView({
+             ))}
+           </select>
+         </div>
++        <div className="field">
++          <label htmlFor="sort">Sort</label>
++          <select
++            id="sort"
++            value={filters.sort}
++            onChange={(e) => navigate({ ...current, sort: readSort(e.target.value), page: 1 })}
++          >
++            {SORTS.map((s) => (
++              <option key={s.value} value={s.value}>
++                {s.label}
++              </option>
++            ))}
++          </select>
++        </div>
+       </form>
+ 
+       <p className="count" aria-live="polite">
+@@ -149,7 +187,7 @@ export function HomeView({
+       ) : (
+         <>
+           <ul className="cards">
+-            {shown.map(([id, name, typeNames]) => (
++            {shown.map(({ e: [id, name, typeNames] }) => (
+               <PokemonCard
+                 key={id}
+                 apiBase={apiBase}
+diff --git a/app/src/app/favorites/page.tsx b/app/src/app/favorites/page.tsx
+new file mode 100644
+index 0000000..70efa10
+--- /dev/null
++++ b/app/src/app/favorites/page.tsx
+@@ -0,0 +1,31 @@
++import type { Metadata } from 'next';
++import { cookies } from 'next/headers';
++import { apiBaseUrl, getSpeciesNames } from '@/lib/api';
++import { FAVORITES_COOKIE, parseFavorites } from '@/lib/favorites';
++import { PokemonCardList, type CardData } from '@/components/PokemonCard';
++
++export const metadata: Metadata = { title: 'Favorites' };
++
++export default async function FavoritesPage() {
++  const ids = parseFavorites((await cookies()).get(FAVORITES_COOKIE)?.value);
++  const speciesNames = await getSpeciesNames();
++  // Species the API no longer has are skipped; ids are already in dex order.
++  const cards: CardData[] = ids.flatMap((id) => {
++    const name = speciesNames.get(id);
++    return name ? [{ id, name }] : [];
++  });
++
++  return (
++    <>
++      <h1>Favorites</h1>
++      {cards.length === 0 ? (
++        <p className="empty">No favorites yet</p>
++      ) : (
++        <>
++          <p className="count">{cards.length} Pokémon</p>
++          <PokemonCardList cards={cards} apiBase={apiBaseUrl()} />
++        </>
++      )}
++    </>
++  );
++}
+diff --git a/app/src/app/globals.css b/app/src/app/globals.css
+index a45eaa7..46a2399 100644
+--- a/app/src/app/globals.css
++++ b/app/src/app/globals.css
+@@ -219,7 +219,7 @@ a.badge:hover {
+ 
+ .filters {
+   display: grid;
+-  grid-template-columns: 2fr 1fr 1fr;
++  grid-template-columns: 2fr 1fr 1fr 1fr;
+   gap: var(--space-3);
+ }
+ 
+@@ -327,6 +327,24 @@ select {
+   font-size: var(--text-sm);
+ }
+ 
++.favorite-button {
++  font: inherit;
++  color: var(--color-text);
++  background-color: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-md);
++  height: 2.5rem;
++  padding: 0 var(--space-4);
++  margin-top: var(--space-4);
++  cursor: pointer;
++}
++
++.favorite-button[aria-pressed='true'] {
++  color: var(--color-on-accent);
++  background-color: var(--color-accent);
++  border-color: var(--color-accent);
++}
++
+ .flavor {
+   max-width: 60rem;
+ }
+diff --git a/app/src/app/layout.tsx b/app/src/app/layout.tsx
+index 575a586..ee9dc82 100644
+--- a/app/src/app/layout.tsx
++++ b/app/src/app/layout.tsx
+@@ -31,6 +31,9 @@ export default function RootLayout({ children }: { children: React.ReactNode })
+                 <li>
+                   <Link href="/types">Types</Link>
+                 </li>
++                <li>
++                  <Link href="/favorites">Favorites</Link>
++                </li>
+               </ul>
+             </nav>
+           </div>
+diff --git a/app/src/app/pokemon/[name]/page.tsx b/app/src/app/pokemon/[name]/page.tsx
+index b045b86..a6e3c32 100644
+--- a/app/src/app/pokemon/[name]/page.tsx
++++ b/app/src/app/pokemon/[name]/page.tsx
+@@ -1,10 +1,13 @@
+ import type { Metadata } from 'next';
+ import Link from 'next/link';
++import { cookies } from 'next/headers';
+ import { notFound } from 'next/navigation';
+ import { api, apiOrNull, getTypeLabels } from '@/lib/api';
+ import { dexNumber, englishName, humanize, latestEnglishFlavorText, MISSING } from '@/lib/format';
+ import { Section } from '@/components/Section';
+ import { TypeBadges } from '@/components/TypeBadge';
++import { FavoriteButton } from '@/components/FavoriteButton';
++import { FAVORITES_COOKIE, parseFavorites } from '@/lib/favorites';
+ import { MovesSection, type Game, type Learn, type MoveInfo } from './MovesSection';
+ 
+ type Props = { params: Promise<{ name: string }>; searchParams: Promise<{ game?: string | string[] }> };
+@@ -110,6 +113,7 @@ export default async function PokemonPage({ params, searchParams }: Props) {
+   const total = stats.reduce((sum: number, s: { value: number }) => sum + s.value, 0);
+   const abilities = [...pokemon.abilities].sort((a: any, b: any) => a.slot - b.slot);
+ 
++  const isFavorite = parseFavorites((await cookies()).get(FAVORITES_COOKIE)?.value).includes(species.id);
+   const requested = (await searchParams).game;
+   const requestedGame = Array.isArray(requested) ? requested[0] : requested;
+ 
+@@ -135,6 +139,7 @@ export default async function PokemonPage({ params, searchParams }: Props) {
+             </div>
+           </dl>
+           <p className="flavor">{flavor ?? MISSING}</p>
++          <FavoriteButton key={species.id} id={species.id} initial={isFavorite} />
+         </div>
+       </div>
+ 
+diff --git a/app/src/components/FavoriteButton.tsx b/app/src/components/FavoriteButton.tsx
+new file mode 100644
+index 0000000..07f6167
+--- /dev/null
++++ b/app/src/components/FavoriteButton.tsx
+@@ -0,0 +1,24 @@
++'use client';
++
++import { useState } from 'react';
++import { useRouter } from 'next/navigation';
++import { setFavorite } from '@/lib/favorites';
++
++export function FavoriteButton({ id, initial }: { id: number; initial: boolean }) {
++  const [pressed, setPressed] = useState(initial);
++  const router = useRouter();
++  return (
++    <button
++      type="button"
++      className="favorite-button"
++      aria-pressed={pressed}
++      onClick={() => {
++        setPressed(setFavorite(id, !pressed));
++        // Drop cached server renders that read the old cookie (such as /favorites).
++        router.refresh();
++      }}
++    >
++      <span aria-hidden="true">{pressed ? '★' : '☆'}</span> Favorite
++    </button>
++  );
++}
+diff --git a/app/src/lib/favorites.ts b/app/src/lib/favorites.ts
+new file mode 100644
+index 0000000..198dd85
+--- /dev/null
++++ b/app/src/lib/favorites.ts
+@@ -0,0 +1,30 @@
++// Favorites are species IDs kept in a cookie, so they stay in the browser (nothing is
++// stored on the server) and server-rendered pages can still read them.
++
++export const FAVORITES_COOKIE = 'favorites';
++const MAX_AGE_SECONDS = 60 * 60 * 24 * 365 * 5;
++
++export function parseFavorites(value: string | undefined): number[] {
++  if (!value) return [];
++  const ids = new Set<number>();
++  for (const part of decodeURIComponent(value).split('.')) {
++    const id = Number(part);
++    if (Number.isInteger(id) && id > 0) ids.add(id);
++  }
++  return [...ids].sort((a, b) => a - b);
++}
++
++function readCookie(): number[] {
++  const match = document.cookie.split('; ').find((c) => c.startsWith(`${FAVORITES_COOKIE}=`));
++  return parseFavorites(match?.slice(FAVORITES_COOKIE.length + 1));
++}
++
++/** Browser only: adds or removes a species and returns whether it is now a favorite. */
++export function setFavorite(id: number, on: boolean): boolean {
++  const ids = new Set(readCookie());
++  if (on) ids.add(id);
++  else ids.delete(id);
++  const value = [...ids].sort((a, b) => a - b).join('.');
++  document.cookie = `${FAVORITES_COOKIE}=${value}; Path=/; Max-Age=${value ? MAX_AGE_SECONDS : 0}; SameSite=Lax`;
++  return on;
++}

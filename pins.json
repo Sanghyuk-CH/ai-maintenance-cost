@@ -1,0 +1,6 @@
+{
+  "benchmark": { "repo": "https://github.com/nolanlawson/agent-framework-benchmark.git", "commit": "b95ada03930ca3670c8ff6377c3af815df0ac040" },
+  "results": { "repo": "https://github.com/nolanlawson/agent-framework-benchmark-results.git", "commit": "4c2c18c3a993606feca4bd8d9894a73dc5b1936f", "run": "20261026" },
+  "model": "claude-opus-5-5",
+  "effort": "high"
+}

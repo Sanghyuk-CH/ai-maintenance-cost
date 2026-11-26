@@ -1,0 +1,336 @@
+diff --git a/app/app/app.css b/app/app/app.css
+index 02d1bae..bacb0c3 100644
+--- a/app/app/app.css
++++ b/app/app/app.css
+@@ -225,7 +225,7 @@ a.type-badge:hover {
+ 
+ .filters {
+   display: grid;
+-  grid-template-columns: 2fr 1fr 1fr;
++  grid-template-columns: 2fr 1fr 1fr 1fr;
+   gap: var(--space-3);
+   margin-bottom: var(--space-4);
+ }
+@@ -324,6 +324,35 @@ select {
+   margin-bottom: var(--space-3);
+ }
+ 
++.favorite-form {
++  margin-bottom: var(--space-3);
++}
++
++.favorite-button {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  height: 2.5rem;
++  padding: 0 var(--space-4);
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-pill);
++  color: var(--color-text);
++  font: inherit;
++  font-size: var(--text-sm);
++  cursor: pointer;
++}
++
++.favorite-button:hover {
++  border-color: var(--color-text-muted);
++}
++
++.favorite-button[aria-pressed="true"] {
++  background: var(--color-accent);
++  border-color: var(--color-accent);
++  color: var(--color-on-accent);
++}
++
+ .hero__flavor {
+   margin-top: var(--space-4);
+ }
+diff --git a/app/app/lib/favorites.ts b/app/app/lib/favorites.ts
+new file mode 100644
+index 0000000..e053396
+--- /dev/null
++++ b/app/app/lib/favorites.ts
+@@ -0,0 +1,31 @@
++// Favorites live in a cookie in the browser (species IDs, e.g. `1.25.133`), so the server
++// can render them and nothing is stored server-side. Shared by server and client code.
++
++const COOKIE_NAME = "favorites";
++const MAX_AGE_SECONDS = 60 * 60 * 24 * 365 * 5;
++
++/** Favorite species IDs from a `Cookie` header (or `document.cookie`), sorted and unique. */
++export function parseFavorites(cookieHeader: string | null | undefined): number[] {
++  const raw = (cookieHeader ?? "")
++    .split(";")
++    .map((part) => part.trim())
++    .find((part) => part.startsWith(`${COOKIE_NAME}=`))
++    ?.slice(COOKIE_NAME.length + 1);
++  if (!raw) return [];
++  const ids = raw
++    .split(".")
++    .map((s) => Number.parseInt(s, 10))
++    .filter((n) => Number.isInteger(n) && n > 0);
++  return [...new Set(ids)].sort((a, b) => a - b);
++}
++
++/** A `Set-Cookie` / `document.cookie` value storing the given favorites. */
++export function favoritesCookie(ids: number[]): string {
++  const value = [...new Set(ids)].sort((a, b) => a - b).join(".");
++  return `${COOKIE_NAME}=${value}; Path=/; Max-Age=${value ? MAX_AGE_SECONDS : 0}; SameSite=Lax`;
++}
++
++export function toggleFavorite(ids: number[], id: number, favorite: boolean): number[] {
++  const rest = ids.filter((x) => x !== id);
++  return favorite ? [...rest, id] : rest;
++}
+diff --git a/app/app/root.tsx b/app/app/root.tsx
+index 842be75..d3e11b1 100644
+--- a/app/app/root.tsx
++++ b/app/app/root.tsx
+@@ -29,6 +29,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
+                 <li>
+                   <NavLink to="/types">Types</NavLink>
+                 </li>
++                <li>
++                  <NavLink to="/favorites">Favorites</NavLink>
++                </li>
+               </ul>
+             </nav>
+           </div>
+diff --git a/app/app/routes.ts b/app/app/routes.ts
+index 32018a6..af8bfa9 100644
+--- a/app/app/routes.ts
++++ b/app/app/routes.ts
+@@ -7,5 +7,6 @@ export default [
+   route("abilities/:name", "routes/ability.tsx"),
+   route("types", "routes/types.tsx"),
+   route("types/:name", "routes/type.tsx"),
++  route("favorites", "routes/favorites.tsx"),
+   route("*", "routes/not-found.tsx"),
+ ] satisfies RouteConfig;
+diff --git a/app/app/routes/favorites.tsx b/app/app/routes/favorites.tsx
+new file mode 100644
+index 0000000..a91f024
+--- /dev/null
++++ b/app/app/routes/favorites.tsx
+@@ -0,0 +1,31 @@
++import type { Route } from "./+types/favorites";
++import { getIndex, speciesCard } from "../lib/api.server";
++import { parseFavorites } from "../lib/favorites";
++import { pageTitle } from "../lib/format";
++import { PokemonCards } from "../components/PokemonCards";
++import type { Card } from "../lib/types";
++
++export async function loader({ request }: Route.LoaderArgs) {
++  const index = await getIndex();
++  const cards = parseFavorites(request.headers.get("Cookie"))
++    .map((id) => speciesCard(index, id))
++    .filter((c): c is Card => c !== null);
++  return { cards };
++}
++
++export default function FavoritesPage({ loaderData: { cards } }: Route.ComponentProps) {
++  return (
++    <>
++      <title>{pageTitle("Favorites")}</title>
++      <h1>Favorites</h1>
++      {cards.length === 0 ? (
++        <p className="count">No favorites yet</p>
++      ) : (
++        <>
++          <p className="count">{cards.length} Pokémon</p>
++          <PokemonCards cards={cards} />
++        </>
++      )}
++    </>
++  );
++}
+diff --git a/app/app/routes/home.tsx b/app/app/routes/home.tsx
+index 072d5fd..7c544fd 100644
+--- a/app/app/routes/home.tsx
++++ b/app/app/routes/home.tsx
+@@ -8,7 +8,13 @@ import type { Card } from "../lib/types";
+ const PAGE_SIZE = 48;
+ const SEARCH_DEBOUNCE_MS = 150;
+ 
+-type Filters = { q: string; type: string; generation: string };
++const SORTS = [
++  { value: "", label: "Dex number" },
++  { value: "name-asc", label: "Name (A–Z)" },
++  { value: "name-desc", label: "Name (Z–A)" },
++] as const;
++
++type Filters = { q: string; type: string; generation: string; sort: string };
+ 
+ /** Query string for the given filters and page, leaving out empty and default values. */
+ function queryString(filters: Filters, page = 1): string {
+@@ -16,6 +22,7 @@ function queryString(filters: Filters, page = 1): string {
+   if (filters.q.trim()) params.set("q", filters.q.trim());
+   if (filters.type) params.set("type", filters.type);
+   if (filters.generation) params.set("generation", filters.generation);
++  if (filters.sort) params.set("sort", filters.sort);
+   if (page > 1) params.set("page", String(page));
+   const qs = params.toString();
+   return qs ? `?${qs}` : "";
+@@ -28,6 +35,7 @@ export async function loader({ request }: Route.LoaderArgs) {
+   const q = params.get("q")?.trim() ?? "";
+   const type = index.types.some((t) => t.name === params.get("type")) ? params.get("type")! : "";
+   const generation = index.generations.find((g) => g.name === params.get("generation"));
++  const sort = SORTS.find((s) => s.value && s.value === params.get("sort"))?.value ?? "";
+ 
+   const needle = q.toLowerCase();
+   const matches = index.species.filter(
+@@ -36,6 +44,11 @@ export async function loader({ request }: Route.LoaderArgs) {
+       (!type || index.speciesTypes.get(s.id)?.includes(type)) &&
+       (!generation || generation.speciesIds.has(s.id)),
+   );
++  // `index.species` is in dex order; name sorts fall back to it for ties.
++  if (sort) {
++    const direction = sort === "name-desc" ? -1 : 1;
++    matches.sort((a, b) => direction * a.label.localeCompare(b.label, "en") || a.id - b.id);
++  }
+ 
+   const totalPages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+   const requested = Number.parseInt(params.get("page") ?? "1", 10);
+@@ -46,7 +59,7 @@ export async function loader({ request }: Route.LoaderArgs) {
+     .filter((c): c is Card => c !== null);
+ 
+   return {
+-    filters: { q, type, generation: generation?.name ?? "" } satisfies Filters,
++    filters: { q, type, generation: generation?.name ?? "", sort } satisfies Filters,
+     count: matches.length,
+     page,
+     totalPages,
+@@ -62,12 +75,14 @@ export default function Home({ loaderData }: Route.ComponentProps) {
+   const searchRef = useRef<HTMLInputElement>(null);
+   const typeRef = useRef<HTMLSelectElement>(null);
+   const generationRef = useRef<HTMLSelectElement>(null);
++  const sortRef = useRef<HTMLSelectElement>(null);
+   const debounce = useRef<ReturnType<typeof setTimeout>>(undefined);
+ 
+   const currentFilters = (): Filters => ({
+     q: searchRef.current?.value ?? "",
+     type: typeRef.current?.value ?? "",
+     generation: generationRef.current?.value ?? "",
++    sort: sortRef.current?.value ?? "",
+   });
+ 
+   const applyFilters = (replace: boolean) => {
+@@ -78,7 +93,12 @@ export default function Home({ loaderData }: Route.ComponentProps) {
+   // Input made before hydration finished didn't fire React handlers; apply it now.
+   useEffect(() => {
+     const current = currentFilters();
+-    if (current.q.trim() !== filters.q || current.type !== filters.type || current.generation !== filters.generation) {
++    if (
++      current.q.trim() !== filters.q ||
++      current.type !== filters.type ||
++      current.generation !== filters.generation ||
++      current.sort !== filters.sort
++    ) {
+       applyFilters(true);
+     }
+     return () => clearTimeout(debounce.current);
+@@ -89,7 +109,8 @@ export default function Home({ loaderData }: Route.ComponentProps) {
+     if (searchRef.current && document.activeElement !== searchRef.current) searchRef.current.value = filters.q;
+     if (typeRef.current) typeRef.current.value = filters.type;
+     if (generationRef.current) generationRef.current.value = filters.generation;
+-  }, [filters.q, filters.type, filters.generation]);
++    if (sortRef.current) sortRef.current.value = filters.sort;
++  }, [filters.q, filters.type, filters.generation, filters.sort]);
+ 
+   return (
+     <>
+@@ -147,6 +168,16 @@ export default function Home({ loaderData }: Route.ComponentProps) {
+             ))}
+           </select>
+         </div>
++        <div className="field">
++          <label htmlFor="sort">Sort</label>
++          <select ref={sortRef} id="sort" name="sort" defaultValue={filters.sort} onChange={() => applyFilters(false)}>
++            {SORTS.map((s) => (
++              <option key={s.value} value={s.value}>
++                {s.label}
++              </option>
++            ))}
++          </select>
++        </div>
+       </form>
+ 
+       {count === 0 ? (
+diff --git a/app/app/routes/pokemon.tsx b/app/app/routes/pokemon.tsx
+index 3045c08..ea3caed 100644
+--- a/app/app/routes/pokemon.tsx
++++ b/app/app/routes/pokemon.tsx
+@@ -1,5 +1,5 @@
+-import { useEffect, useRef } from "react";
+-import { Link, useLocation, useNavigate } from "react-router";
++import { useEffect, useRef, useState } from "react";
++import { data, Form, Link, useLocation, useNavigate } from "react-router";
+ import type { Route } from "./+types/pokemon";
+ import { api, apiOr404, getIndex, typeInfo } from "../lib/api.server";
+ import {
+@@ -14,6 +14,7 @@ import {
+ import { Section } from "../components/Section";
+ import { TypeBadges } from "../components/TypeBadge";
+ import { MoveTable, type MoveRow } from "../components/MoveTable";
++import { favoritesCookie, parseFavorites, toggleFavorite } from "../lib/favorites";
+ 
+ type Species = {
+   id: number;
+@@ -150,6 +151,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
+   return {
+     id: species.id,
+     name: species.name,
++    favorite: parseFavorites(request.headers.get("Cookie")).includes(species.id),
+     label: englishName(species.names, species.name),
+     genus: species.genera.find((g) => g.language.name === "en")?.genus ?? null,
+     flavorText: latestFlavorText(species.flavor_text_entries),
+@@ -170,6 +172,39 @@ export async function loader({ params, request }: Route.LoaderArgs) {
+   };
+ }
+ 
++// Used when the Favorite button is pressed before JavaScript has loaded.
++export async function action({ params, request }: Route.ActionArgs) {
++  const species = await apiOr404<{ id: number }>(`pokemon-species/${encodeURIComponent(params.name.toLowerCase())}`);
++  const form = await request.formData();
++  const ids = toggleFavorite(parseFavorites(request.headers.get("Cookie")), species.id, form.get("favorite") === "true");
++  return data(null, { headers: { "Set-Cookie": favoritesCookie(ids) } });
++}
++
++function FavoriteButton({ id, initial }: { id: number; initial: boolean }) {
++  const [favorite, setFavorite] = useState(initial);
++  useEffect(() => setFavorite(initial), [initial]);
++
++  return (
++    <Form method="post" className="favorite-form" preventScrollReset>
++      <input type="hidden" name="favorite" value={String(!favorite)} />
++      <button
++        type="submit"
++        className="favorite-button"
++        aria-pressed={favorite}
++        onClick={(event) => {
++          // Write the cookie right away so the change is kept even if the page is left at once.
++          event.preventDefault();
++          const next = !favorite;
++          document.cookie = favoritesCookie(toggleFavorite(parseFavorites(document.cookie), id, next));
++          setFavorite(next);
++        }}
++      >
++        <span aria-hidden="true">{favorite ? "★" : "☆"}</span> Favorite
++      </button>
++    </Form>
++  );
++}
++
+ function EvolutionList({ nodes }: { nodes: EvolutionNode[] }) {
+   return (
+     <ul>
+@@ -223,6 +258,7 @@ export default function PokemonPage({ loaderData }: Route.ComponentProps) {
+           <p className="hero__dex">{dexNumber(d.id)}</p>
+           <h1>{d.label}</h1>
+           {d.genus && <p className="hero__genus">{d.genus}</p>}
++          <FavoriteButton key={d.id} id={d.id} initial={d.favorite} />
+           <TypeBadges types={d.types} link />
+           <dl className="facts">
+             <div>

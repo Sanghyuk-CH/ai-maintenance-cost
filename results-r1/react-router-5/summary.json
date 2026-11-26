@@ -1,0 +1,88 @@
+{
+  "id": "react-router-5",
+  "framework": "react-router",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claudeVersion": "2.1.330 (Claude Code)",
+  "started": "2026-11-23T13:45:12.032Z",
+  "ended": "2026-11-23T13:48:03.368Z",
+  "timedOut": false,
+  "outcome": "success",
+  "costUSD": 0.7432874000000002,
+  "wallMin": 2.8438,
+  "turns": 15,
+  "tokens": {
+    "total": 642918,
+    "cacheRead": 582877,
+    "uncachedInput": 47833,
+    "output": 12208
+  },
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "toolCalls": {
+    "Bash": 14
+  },
+  "permissionDenials": 0,
+  "touchedOutsideApp": [],
+  "tests": {
+    "total": 70,
+    "passed": 70,
+    "failed": []
+  },
+  "code": {
+    "linesBefore": 1580,
+    "linesAfter": 1740,
+    "filesChanged": 9,
+    "added": 183,
+    "removed": 7,
+    "packageJsonChanged": false,
+    "files": [
+      {
+        "file": "app/lib/favorites.ts",
+        "added": 31,
+        "removed": 0
+      },
+      {
+        "file": "app/lib/pokeapi.server.ts",
+        "added": 25,
+        "removed": 1
+      },
+      {
+        "file": "app/lib/sort.ts",
+        "added": 12,
+        "removed": 0
+      },
+      {
+        "file": "app/root.tsx",
+        "added": 3,
+        "removed": 0
+      },
+      {
+        "file": "app/routes.ts",
+        "added": 1,
+        "removed": 0
+      },
+      {
+        "file": "app/routes/favorites.tsx",
+        "added": 27,
+        "removed": 0
+      },
+      {
+        "file": "app/routes/home.tsx",
+        "added": 16,
+        "removed": 2
+      },
+      {
+        "file": "app/routes/pokemon.tsx",
+        "added": 44,
+        "removed": 3
+      },
+      {
+        "file": "app/styles/app.css",
+        "added": 24,
+        "removed": 1
+      }
+    ]
+  }
+}

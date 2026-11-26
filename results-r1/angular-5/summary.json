@@ -1,0 +1,99 @@
+{
+  "id": "angular-5",
+  "framework": "angular",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claudeVersion": "2.1.330 (Claude Code)",
+  "started": "2026-11-23T13:38:13.008Z",
+  "ended": "2026-11-23T13:40:03.685Z",
+  "timedOut": false,
+  "outcome": "success",
+  "costUSD": 0.7548876,
+  "wallMin": 1.83285,
+  "turns": 14,
+  "tokens": {
+    "total": 665581,
+    "cacheRead": 599078,
+    "uncachedInput": 57907,
+    "output": 8596
+  },
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "toolCalls": {
+    "Bash": 11,
+    "Write": 2
+  },
+  "permissionDenials": 0,
+  "touchedOutsideApp": [],
+  "tests": {
+    "total": 70,
+    "passed": 70,
+    "failed": []
+  },
+  "code": {
+    "linesBefore": 2051,
+    "linesAfter": 2219,
+    "filesChanged": 11,
+    "added": 191,
+    "removed": 5,
+    "packageJsonChanged": false,
+    "files": [
+      {
+        "file": "src/app/app.html",
+        "added": 1,
+        "removed": 0
+      },
+      {
+        "file": "src/app/app.routes.ts",
+        "added": 14,
+        "removed": 1
+      },
+      {
+        "file": "src/app/pages/favorites/favorites-page.ts",
+        "added": 28,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home-page.css",
+        "added": 1,
+        "removed": 1
+      },
+      {
+        "file": "src/app/pages/home/home-page.html",
+        "added": 8,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home-page.ts",
+        "added": 28,
+        "removed": 3
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.css",
+        "added": 25,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.html",
+        "added": 9,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.ts",
+        "added": 2,
+        "removed": 0
+      },
+      {
+        "file": "src/app/shared/favorites.ts",
+        "added": 59,
+        "removed": 0
+      },
+      {
+        "file": "src/server/pokeapi.ts",
+        "added": 16,
+        "removed": 0
+      }
+    ]
+  }
+}

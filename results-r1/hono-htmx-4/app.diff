@@ -1,0 +1,290 @@
+diff --git a/app/public/styles.css b/app/public/styles.css
+index 7d2bf30..a024643 100644
+--- a/app/public/styles.css
++++ b/app/public/styles.css
+@@ -286,7 +286,7 @@ a.badge:hover {
+ 
+ @media (min-width: 48rem) {
+   .filters {
+-    grid-template-columns: 2fr 1fr 1fr;
++    grid-template-columns: 2fr 1fr 1fr 1fr;
+     gap: var(--space-3);
+   }
+ }
+@@ -544,3 +544,33 @@ select {
+   padding: 0;
+   font-size: var(--text-sm);
+ }
++
++/* Favorite toggle -------------------------------------------------------------------- */
++
++.favorite__button {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  min-height: 2.5rem;
++  padding: var(--space-2) var(--space-4);
++  background: var(--color-surface);
++  color: var(--color-text);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-pill);
++  cursor: pointer;
++}
++
++.favorite__button:hover {
++  border-color: var(--color-accent);
++}
++
++.favorite__button[aria-pressed='true'] {
++  background: var(--color-accent);
++  border-color: var(--color-accent);
++  color: var(--color-on-accent);
++}
++
++.favorite__icon {
++  font-size: var(--text-lg);
++  line-height: 1;
++}
+diff --git a/app/src/components.tsx b/app/src/components.tsx
+index 47330f9..56f13aa 100644
+--- a/app/src/components.tsx
++++ b/app/src/components.tsx
+@@ -26,6 +26,9 @@ export const Layout: FC<PropsWithChildren<{ title: string }>> = ({ title, childr
+               <li>
+                 <a href="/types">Types</a>
+               </li>
++              <li>
++                <a href="/favorites">Favorites</a>
++              </li>
+             </ul>
+           </nav>
+         </div>
+diff --git a/app/src/index.tsx b/app/src/index.tsx
+index d06a540..23f6bf7 100644
+--- a/app/src/index.tsx
++++ b/app/src/index.tsx
+@@ -8,6 +8,7 @@ import { getAbility, getDex, getMove, getType, getTypes } from './api.js';
+ import { docTitle, Layout, NotFound } from './components.js';
+ import { AbilityPage, MovePage, TypePage, TypesPage } from './pages/details.js';
+ import { HomePage, homeUrl, loadResults, parseHomeQuery, Results } from './pages/home.js';
++import { FavoriteButton, FavoritesPage, readFavorites, writeFavorites } from './pages/favorites.js';
+ import { loadPokemon, MovesBody, PokemonPage } from './pages/pokemon.js';
+ 
+ const app = new Hono();
+@@ -52,11 +53,33 @@ app.get('/', async (c) => {
+ app.get('/pokemon/:name', async (c) => {
+   const data = await loadPokemon(c.req.param('name'));
+   if (!data) return notFound(c);
++  // The Favorite button reflects the browser's cookie, so the page mustn't be cached.
++  c.header('Cache-Control', 'private, no-store');
+   return page(c, docTitle(data.species.names.find((n) => n.language.name === 'en')?.name ?? data.species.name), (
+-    <PokemonPage data={data} game={c.req.query('game') ?? null} />
++    <PokemonPage data={data} game={c.req.query('game') ?? null} favorite={readFavorites(c).has(data.species.id)} />
+   ));
+ });
+ 
++// Toggle a favorite. The desired state is posted explicitly, so repeated submissions are
++// idempotent. The list lives in a browser cookie; htmx swaps in the updated button.
++app.post('/pokemon/:name/favorite', async (c) => {
++  const data = await loadPokemon(c.req.param('name'));
++  if (!data) return notFound(c);
++  const body = await c.req.parseBody();
++  const ids = readFavorites(c);
++  if (body.favorite === 'true') ids.add(data.species.id);
++  else ids.delete(data.species.id);
++  writeFavorites(c, ids);
++  if (!isHtmx(c)) return c.redirect(`/pokemon/${data.species.name}`, 303);
++  return c.html(<FavoriteButton speciesName={data.species.name} favorite={ids.has(data.species.id)} />);
++});
++
++app.get('/favorites', (c) => {
++  // The list depends on the cookie, so don't let caches share it.
++  c.header('Cache-Control', 'private, no-store');
++  return page(c, docTitle('Favorites'), <FavoritesPage ids={readFavorites(c)} />);
++});
++
+ app.get('/pokemon/:name/moves', async (c) => {
+   const name = c.req.param('name');
+   const data = await loadPokemon(name);
+diff --git a/app/src/pages/favorites.tsx b/app/src/pages/favorites.tsx
+new file mode 100644
+index 0000000..5ac98c7
+--- /dev/null
++++ b/app/src/pages/favorites.tsx
+@@ -0,0 +1,77 @@
++// Favorites are kept in a cookie in the browser (a list of species IDs); the server only
++// reads it to render the page and writes it back when the Favorite button is toggled.
++// Nothing is stored server-side.
++import type { Context } from 'hono';
++import { getCookie, setCookie } from 'hono/cookie';
++import type { FC } from 'hono/jsx';
++import { getSpeciesIndex, humanize } from '../api.js';
++import { CardList, Count } from '../components.js';
++
++const COOKIE = 'favorites';
++const MAX_FAVORITES = 500; // keeps the cookie well under the 4 KB browser limit
++
++export function readFavorites(c: Context): Set<number> {
++  const raw = getCookie(c, COOKIE) ?? '';
++  const ids = raw
++    .split(/[.,]/)
++    .map(Number)
++    .filter((n) => Number.isInteger(n) && n > 0);
++  return new Set(ids);
++}
++
++export function writeFavorites(c: Context, ids: Set<number>) {
++  const list = [...ids].sort((a, b) => a - b).slice(0, MAX_FAVORITES);
++  setCookie(c, COOKIE, list.join('.'), {
++    path: '/',
++    maxAge: 60 * 60 * 24 * 400, // browsers cap cookie lifetime at 400 days
++    sameSite: 'Lax',
++  });
++}
++
++export const FavoriteButton: FC<{ speciesName: string; favorite: boolean }> = ({ speciesName, favorite }) => {
++  const action = `/pokemon/${speciesName}/favorite`;
++  return (
++    <form
++      class="favorite"
++      method="post"
++      action={action}
++      hx-post={action}
++      hx-target="this"
++      hx-swap="outerHTML"
++      hx-sync="this:drop"
++      hx-history="false"
++    >
++      <input type="hidden" name="favorite" value={favorite ? 'false' : 'true'} />
++      <button type="submit" class="favorite__button" aria-pressed={favorite ? 'true' : 'false'}>
++        <span class="favorite__icon" aria-hidden="true">
++          {favorite ? '★' : '☆'}
++        </span>
++        Favorite
++      </button>
++    </form>
++  );
++};
++
++export const FavoritesPage: FC<{ ids: Set<number> }> = async ({ ids }) => {
++  const index = ids.size ? await getSpeciesIndex() : new Map<number, string>();
++  const items = [...ids]
++    .filter((id) => index.has(id))
++    .sort((a, b) => a - b)
++    .map((id) => {
++      const name = index.get(id)!;
++      return { id, name, label: humanize(name) };
++    });
++  return (
++    <>
++      <h1>Favorites</h1>
++      {items.length === 0 ? (
++        <p class="count">No favorites yet</p>
++      ) : (
++        <>
++          <Count n={items.length} />
++          <CardList items={items} />
++        </>
++      )}
++    </>
++  );
++};
+diff --git a/app/src/pages/home.tsx b/app/src/pages/home.tsx
+index 51a065e..aeb8b3b 100644
+--- a/app/src/pages/home.tsx
++++ b/app/src/pages/home.tsx
+@@ -4,7 +4,16 @@ import { CardList, TypeBadge } from '../components.js';
+ 
+ export const PAGE_SIZE = 48;
+ 
+-export type HomeQuery = { q: string; type: string; generation: string; page: number };
++export const SORTS = [
++  { value: '', label: 'Dex number' },
++  { value: 'name-asc', label: 'Name (A–Z)' },
++  { value: 'name-desc', label: 'Name (Z–A)' },
++] as const;
++export type Sort = (typeof SORTS)[number]['value'];
++
++const parseSort = (v: string | null): Sort => SORTS.find((s) => s.value === v)?.value ?? '';
++
++export type HomeQuery = { q: string; type: string; generation: string; sort: Sort; page: number };
+ 
+ export function parseHomeQuery(params: URLSearchParams): HomeQuery {
+   const page = parseInt(params.get('page') ?? '1', 10);
+@@ -12,6 +21,7 @@ export function parseHomeQuery(params: URLSearchParams): HomeQuery {
+     q: (params.get('q') ?? '').trim(),
+     type: params.get('type') ?? '',
+     generation: params.get('generation') ?? '',
++    sort: parseSort(params.get('sort')),
+     page: Number.isFinite(page) && page > 0 ? page : 1,
+   };
+ }
+@@ -22,6 +32,7 @@ export function homeUrl(q: HomeQuery, page = q.page): string {
+   if (q.q) params.set('q', q.q);
+   if (q.type) params.set('type', q.type);
+   if (q.generation) params.set('generation', q.generation);
++  if (q.sort) params.set('sort', q.sort);
+   if (page > 1) params.set('page', String(page));
+   const s = params.toString();
+   return s ? `/?${s}` : '/';
+@@ -45,6 +56,10 @@ export async function loadResults(query: HomeQuery): Promise<ResultsData> {
+       (!query.type || p.types.includes(query.type)) &&
+       (!query.generation || p.generation === query.generation),
+   );
++  if (query.sort) {
++    const sign = query.sort === 'name-desc' ? -1 : 1;
++    matches.sort((a, b) => sign * a.label.localeCompare(b.label, 'en') || a.id - b.id);
++  }
+   const pages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+   const page = Math.min(query.page, pages);
+   return {
+@@ -129,6 +144,16 @@ export const HomePage: FC<{ data: ResultsData }> = async ({ data }) => {
+             ))}
+           </select>
+         </div>
++        <div class="field">
++          <label for="sort">Sort</label>
++          <select id="sort" name="sort">
++            {SORTS.map((s) => (
++              <option value={s.value} selected={q.sort === s.value}>
++                {s.label}
++              </option>
++            ))}
++          </select>
++        </div>
+         <noscript>
+           <button type="submit">Apply</button>
+         </noscript>
+diff --git a/app/src/pages/pokemon.tsx b/app/src/pages/pokemon.tsx
+index 0eb66fe..5d80613 100644
+--- a/app/src/pages/pokemon.tsx
++++ b/app/src/pages/pokemon.tsx
+@@ -18,6 +18,7 @@ import {
+   type Species,
+ } from '../api.js';
+ import { dash, Section, TypeBadge } from '../components.js';
++import { FavoriteButton } from './favorites.js';
+ 
+ const STAT_LABELS: Record<string, string> = {
+   hp: 'HP',
+@@ -41,7 +42,11 @@ export async function loadPokemon(name: string): Promise<PokemonData | null> {
+   return pokemon ? { species, pokemon } : null;
+ }
+ 
+-export const PokemonPage: FC<{ data: PokemonData; game: string | null }> = async ({ data, game }) => {
++export const PokemonPage: FC<{ data: PokemonData; game: string | null; favorite: boolean }> = async ({
++  data,
++  game,
++  favorite,
++}) => {
+   const { species, pokemon } = data;
+   const name = englishName(species);
+   const typeLabels = await getTypeLabels();
+@@ -69,6 +74,7 @@ export const PokemonPage: FC<{ data: PokemonData; game: string | null }> = async
+                 <TypeBadge name={t.type.name} label={typeLabels.get(t.type.name) ?? humanize(t.type.name)} />
+               ))}
+           </p>
++          <FavoriteButton speciesName={species.name} favorite={favorite} />
+           <dl class="facts">
+             <div>
+               <dt>Height</dt>

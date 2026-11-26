@@ -1,0 +1,100 @@
+{
+  "id": "angular-1",
+  "framework": "angular",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claudeVersion": "2.1.330 (Claude Code)",
+  "started": "2026-11-24T14:00:41.628Z",
+  "ended": "2026-11-24T14:02:37.314Z",
+  "timedOut": false,
+  "outcome": "success",
+  "costUSD": 0.7055988,
+  "wallMin": 1.9151833333333332,
+  "turns": 17,
+  "tokens": {
+    "total": 673019,
+    "cacheRead": 613534,
+    "uncachedInput": 50558,
+    "output": 8927
+  },
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "toolCalls": {
+    "Bash": 12,
+    "Edit": 2,
+    "Write": 2
+  },
+  "permissionDenials": 0,
+  "touchedOutsideApp": [],
+  "tests": {
+    "total": 70,
+    "passed": 70,
+    "failed": []
+  },
+  "code": {
+    "linesBefore": 2009,
+    "linesAfter": 2160,
+    "filesChanged": 11,
+    "added": 173,
+    "removed": 5,
+    "packageJsonChanged": false,
+    "files": [
+      {
+        "file": "server/server.mjs",
+        "added": 1,
+        "removed": 1
+      },
+      {
+        "file": "src/app/app.routes.ts",
+        "added": 5,
+        "removed": 0
+      },
+      {
+        "file": "src/app/app.ts",
+        "added": 1,
+        "removed": 0
+      },
+      {
+        "file": "src/app/core/favorites.ts",
+        "added": 46,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/favorites-page.ts",
+        "added": 37,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home-data.ts",
+        "added": 27,
+        "removed": 1
+      },
+      {
+        "file": "src/app/pages/home/home.html",
+        "added": 8,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/home/home.ts",
+        "added": 7,
+        "removed": 2
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.html",
+        "added": 10,
+        "removed": 0
+      },
+      {
+        "file": "src/app/pages/pokemon/pokemon-page.ts",
+        "added": 2,
+        "removed": 0
+      },
+      {
+        "file": "src/styles.css",
+        "added": 29,
+        "removed": 1
+      }
+    ]
+  }
+}

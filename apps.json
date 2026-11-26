@@ -1,0 +1,122 @@
+{
+ "rule": "프레임워크마다 Lawson의 5회 중 코드 줄 수가 가장 많은 것과 가장 적은 것을 빼고 가운데 3개. Angular는 측정된 3개(1, 2, 5) 전부",
+ "labels": {
+  "next": "Next.js",
+  "react-router": "React Router in framework mode",
+  "sveltekit": "SvelteKit",
+  "vanilla": "vanilla JavaScript or TypeScript with Vite, without a UI framework",
+  "hono-htmx": "Hono and htmx",
+  "angular": "Angular"
+ },
+ "apps": [
+  {
+   "id": "next-5",
+   "framework": "next",
+   "sourceLines": 1486,
+   "lawsonSourceLines": 1486
+  },
+  {
+   "id": "next-1",
+   "framework": "next",
+   "sourceLines": 1539,
+   "lawsonSourceLines": 1539
+  },
+  {
+   "id": "next-3",
+   "framework": "next",
+   "sourceLines": 1580,
+   "lawsonSourceLines": 1580
+  },
+  {
+   "id": "react-router-1",
+   "framework": "react-router",
+   "sourceLines": 1545,
+   "lawsonSourceLines": 1545
+  },
+  {
+   "id": "react-router-2",
+   "framework": "react-router",
+   "sourceLines": 1564,
+   "lawsonSourceLines": 1564
+  },
+  {
+   "id": "react-router-5",
+   "framework": "react-router",
+   "sourceLines": 1580,
+   "lawsonSourceLines": 1580
+  },
+  {
+   "id": "sveltekit-2",
+   "framework": "sveltekit",
+   "sourceLines": 1605,
+   "lawsonSourceLines": 1605
+  },
+  {
+   "id": "sveltekit-5",
+   "framework": "sveltekit",
+   "sourceLines": 1611,
+   "lawsonSourceLines": 1611
+  },
+  {
+   "id": "sveltekit-1",
+   "framework": "sveltekit",
+   "sourceLines": 1682,
+   "lawsonSourceLines": 1682
+  },
+  {
+   "id": "vanilla-4",
+   "framework": "vanilla",
+   "sourceLines": 1462,
+   "lawsonSourceLines": 1462
+  },
+  {
+   "id": "vanilla-1",
+   "framework": "vanilla",
+   "sourceLines": 1492,
+   "lawsonSourceLines": 1492
+  },
+  {
+   "id": "vanilla-5",
+   "framework": "vanilla",
+   "sourceLines": 1531,
+   "lawsonSourceLines": 1531
+  },
+  {
+   "id": "hono-htmx-3",
+   "framework": "hono-htmx",
+   "sourceLines": 1370,
+   "lawsonSourceLines": 1370
+  },
+  {
+   "id": "hono-htmx-1",
+   "framework": "hono-htmx",
+   "sourceLines": 1367,
+   "lawsonSourceLines": 1367
+  },
+  {
+   "id": "hono-htmx-4",
+   "framework": "hono-htmx",
+   "sourceLines": 1448,
+   "lawsonSourceLines": 1448
+  },
+  {
+   "id": "angular-1",
+   "framework": "angular",
+   "sourceLines": 2009,
+   "lawsonSourceLines": 2009
+  },
+  {
+   "id": "angular-2",
+   "framework": "angular",
+   "sourceLines": 2003,
+   "lawsonSourceLines": 1944
+  },
+  {
+   "id": "angular-5",
+   "framework": "angular",
+   "sourceLines": 2051,
+   "lawsonSourceLines": 1906
+  }
+ ],
+ "lineRule": "Lawson 의 measure.mjs 와 같은 규칙. 단 그의 저장소 .gitignore 의 data/ 패턴 때문에 앱 안의 data 폴더가 빠졌다 (angular-2, angular-5). sourceLines 는 그 폴더까지 센 값, lawsonSourceLines 는 그가 발표한 값"
+}

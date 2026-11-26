@@ -1,0 +1,370 @@
+diff --git a/app/src/app/app.routes.ts b/app/src/app/app.routes.ts
+index 39f4f2f..be96692 100644
+--- a/app/src/app/app.routes.ts
++++ b/app/src/app/app.routes.ts
+@@ -1,5 +1,6 @@
+ import { inject } from '@angular/core';
+ import { ActivatedRouteSnapshot, ResolveFn, Routes } from '@angular/router';
++import { Favorites } from './data/favorites';
+ import { PageData } from './data/page-data';
+ 
+ /** Resolves the view model for a page from its page data path. */
+@@ -46,6 +47,20 @@ export const routes: Routes = [
+     loadComponent: () => import('./pages/types/types-page'),
+     resolve: { vm: pageData(() => '/types') },
+   },
++  {
++    path: 'favorites',
++    title: 'Favorites',
++    loadComponent: () => import('./pages/favorites/favorites-page'),
++    resolve: {
++      vm: () => {
++        const pageData = inject(PageData);
++        const names = inject(Favorites).current();
++        return pageData.load(`/favorites${names.length ? `?names=${encodeURIComponent(names.join(','))}` : ''}`);
++      },
++    },
++    // Favorites change on other pages without this page's URL changing.
++    runGuardsAndResolvers: 'always',
++  },
+   {
+     path: 'types/:name',
+     loadComponent: () => import('./pages/type/type-page'),
+diff --git a/app/src/app/app.ts b/app/src/app/app.ts
+index abb97e4..8537aad 100644
+--- a/app/src/app/app.ts
++++ b/app/src/app/app.ts
+@@ -12,6 +12,7 @@ import { Router, RouterLink, RouterOutlet, Scroll } from '@angular/router';
+         <nav class="site-header__nav" aria-label="Main">
+           <a routerLink="/">Pokémon</a>
+           <a routerLink="/types">Types</a>
++          <a routerLink="/favorites">Favorites</a>
+         </nav>
+       </div>
+     </header>
+diff --git a/app/src/app/data/favorites.ts b/app/src/app/data/favorites.ts
+new file mode 100644
+index 0000000..6b422f8
+--- /dev/null
++++ b/app/src/app/data/favorites.ts
+@@ -0,0 +1,54 @@
++import { DOCUMENT, REQUEST, Service, computed, inject, signal } from '@angular/core';
++
++/**
++ * Favorite species, kept in a cookie so that they survive a reload, stay separate per
++ * browser, and are known to the server when it renders a page.
++ */
++const COOKIE = 'favorites';
++const MAX_AGE_S = 60 * 60 * 24 * 365 * 5;
++
++function parse(cookieHeader: string | null | undefined): string[] {
++  for (const part of (cookieHeader ?? '').split(';')) {
++    const at = part.indexOf('=');
++    if (at < 0 || part.slice(0, at).trim() !== COOKIE) continue;
++    try {
++      const value = decodeURIComponent(part.slice(at + 1).trim());
++      return [...new Set(value.split(',').filter(Boolean))];
++    } catch {
++      return [];
++    }
++  }
++  return [];
++}
++
++@Service()
++export class Favorites {
++  private readonly document = inject(DOCUMENT);
++  private readonly request = inject(REQUEST, { optional: true });
++
++  private readonly names = signal<readonly string[]>(this.read());
++  private readonly set = computed(() => new Set(this.names()));
++
++  /** Species API names of the favorites, read fresh from the cookie. */
++  current(): readonly string[] {
++    this.names.set(this.read());
++    return this.names();
++  }
++
++  has(name: string): boolean {
++    return this.set().has(name);
++  }
++
++  toggle(name: string): void {
++    const names = this.read();
++    const next = names.includes(name) ? names.filter((n) => n !== name) : [...names, name];
++    this.document.cookie = next.length
++      ? `${COOKIE}=${encodeURIComponent(next.join(','))}; Path=/; Max-Age=${MAX_AGE_S}; SameSite=Lax`
++      : `${COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
++    this.names.set(next);
++  }
++
++  private read(): string[] {
++    return parse(this.request ? this.request.headers.get('cookie') : this.document.cookie);
++  }
++}
+diff --git a/app/src/app/pages/favorites/favorites-page.ts b/app/src/app/pages/favorites/favorites-page.ts
+new file mode 100644
+index 0000000..201619b
+--- /dev/null
++++ b/app/src/app/pages/favorites/favorites-page.ts
+@@ -0,0 +1,19 @@
++import { Component, input } from '@angular/core';
++import { CardList } from '../../shared/card-list';
++import { FavoritesVM } from '../../shared/models';
++
++@Component({
++  selector: 'app-favorites-page',
++  imports: [CardList],
++  template: `
++    <h1 class="page-title">Favorites</h1>
++    @if (vm().pokemon.length) {
++      <app-card-list [cards]="vm().pokemon" />
++    } @else {
++      <p class="count">No favorites yet</p>
++    }
++  `,
++})
++export default class FavoritesPage {
++  readonly vm = input.required<FavoritesVM>();
++}
+diff --git a/app/src/app/pages/home/home.html b/app/src/app/pages/home/home.html
+index bdd81ce..c2a9d5f 100644
+--- a/app/src/app/pages/home/home.html
++++ b/app/src/app/pages/home/home.html
+@@ -29,6 +29,14 @@
+       }
+     </select>
+   </div>
++  <div class="field">
++    <label for="sort">Sort</label>
++    <select id="sort" (change)="onFilter('sort', $any($event.target).value)">
++      @for (s of sorts; track s.value) {
++        <option [value]="s.value" [selected]="s.value === sort()">{{ s.label }}</option>
++      }
++    </select>
++  </div>
+ </form>
+ 
+ @if (count()) {
+diff --git a/app/src/app/pages/home/home.ts b/app/src/app/pages/home/home.ts
+index e432742..29de740 100644
+--- a/app/src/app/pages/home/home.ts
++++ b/app/src/app/pages/home/home.ts
+@@ -8,6 +8,14 @@ import { PokemonCard } from '../../shared/pokemon-card';
+ const PAGE_SIZE = 48;
+ const SEARCH_DEBOUNCE_MS = 200;
+ 
++/** Sort options; the first (dex number) is the default and is left out of the URL. */
++const SORTS = [
++  { value: '', label: 'Dex number' },
++  { value: 'name-asc', label: 'Name (A–Z)' },
++  { value: 'name-desc', label: 'Name (Z–A)' },
++] as const;
++type Sort = (typeof SORTS)[number]['value'];
++
+ @Component({
+   selector: 'app-home',
+   imports: [RouterLink, PokemonCard],
+@@ -23,6 +31,11 @@ export default class Home {
+   protected readonly q = computed(() => this.query().get('q') ?? '');
+   protected readonly type = computed(() => this.query().get('type') ?? '');
+   protected readonly generation = computed(() => this.query().get('generation') ?? '');
++  protected readonly sorts = SORTS;
++  protected readonly sort = computed<Sort>(() => {
++    const value = this.query().get('sort') ?? '';
++    return SORTS.find((s) => s.value === value)?.value ?? '';
++  });
+ 
+   /** The last search text this component put in the URL. */
+   private pushedQ: string | null = null;
+@@ -42,12 +55,18 @@ export default class Home {
+     const needle = this.q().trim().toLowerCase();
+     const type = this.type();
+     const generation = this.generation();
+-    return this.vm().pokemon.filter(
+-      (p) =>
+-        (!type || p.types.includes(type)) &&
+-        (!generation || p.generation === generation) &&
+-        (!needle || humanize(p.name).toLowerCase().includes(needle)),
+-    );
++    const matches = this.vm()
++      .pokemon.map((p) => ({ ...p, label: humanize(p.name) }))
++      .filter(
++        (p) =>
++          (!type || p.types.includes(type)) &&
++          (!generation || p.generation === generation) &&
++          (!needle || p.label.toLowerCase().includes(needle)),
++      );
++    const sort = this.sort();
++    if (!sort) return matches; // Already in dex order.
++    const direction = sort === 'name-desc' ? -1 : 1;
++    return matches.sort((a, b) => direction * a.label.localeCompare(b.label, 'en') || a.id - b.id);
+   });
+ 
+   protected readonly count = computed(() => this.matches().length);
+@@ -79,7 +98,7 @@ export default class Home {
+     }, SEARCH_DEBOUNCE_MS);
+   }
+ 
+-  protected onFilter(name: 'type' | 'generation', value: string): void {
++  protected onFilter(name: 'type' | 'generation' | 'sort', value: string): void {
+     this.updateFilters({ [name]: value }, false);
+   }
+ 
+diff --git a/app/src/app/pages/pokemon/pokemon-page.html b/app/src/app/pages/pokemon/pokemon-page.html
+index 946a559..50cc670 100644
+--- a/app/src/app/pages/pokemon/pokemon-page.html
++++ b/app/src/app/pages/pokemon/pokemon-page.html
+@@ -16,6 +16,10 @@
+           <app-type-badge [type]="type" />
+         }
+       </p>
++      <button type="button" class="favorite-button" [attr.aria-pressed]="isFavorite()" (click)="toggleFavorite()">
++        <span class="favorite-button__icon" aria-hidden="true">{{ isFavorite() ? '★' : '☆' }}</span>
++        Favorite
++      </button>
+       <dl class="facts">
+         <div>
+           <dt>Height</dt>
+diff --git a/app/src/app/pages/pokemon/pokemon-page.ts b/app/src/app/pages/pokemon/pokemon-page.ts
+index ed6a606..3975124 100644
+--- a/app/src/app/pages/pokemon/pokemon-page.ts
++++ b/app/src/app/pages/pokemon/pokemon-page.ts
+@@ -1,6 +1,7 @@
+ import { Component, computed, inject, input } from '@angular/core';
+ import { NgOptimizedImage } from '@angular/common';
+ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
++import { Favorites } from '../../data/favorites';
+ import { dexNumber } from '../../shared/format';
+ import { PokemonVM } from '../../shared/models';
+ import { TypeBadge } from '../../shared/type-badge';
+@@ -19,6 +20,7 @@ const STAT_MAX = 255;
+ export default class PokemonPage {
+   private readonly router = inject(Router);
+   private readonly route = inject(ActivatedRoute);
++  private readonly favorites = inject(Favorites);
+ 
+   readonly vm = input.required<PokemonVM | null>();
+ 
+@@ -27,6 +29,16 @@ export default class PokemonPage {
+   protected readonly weight = computed(() => `${((this.vm()?.weight ?? 0) / 10).toFixed(1)} kg`);
+   protected readonly total = computed(() => (this.vm()?.stats ?? []).reduce((sum, s) => sum + s.value, 0));
+ 
++  protected readonly isFavorite = computed(() => {
++    const name = this.vm()?.name;
++    return !!name && this.favorites.has(name);
++  });
++
++  protected toggleFavorite(): void {
++    const name = this.vm()?.name;
++    if (name) this.favorites.toggle(name);
++  }
++
+   protected barWidth(value: number, max = STAT_MAX): string {
+     return `${Math.min(100, (value / max) * 100)}%`;
+   }
+diff --git a/app/src/app/shared/models.ts b/app/src/app/shared/models.ts
+index f99bfb0..8bda854 100644
+--- a/app/src/app/shared/models.ts
++++ b/app/src/app/shared/models.ts
+@@ -94,6 +94,11 @@ export interface AbilityVM {
+   pokemon: Card[];
+ }
+ 
++export interface FavoritesVM {
++  /** The favorite species, ordered by dex number. */
++  pokemon: Card[];
++}
++
+ export interface TypesVM {
+   types: NamedRef[];
+ }
+diff --git a/app/src/server/loaders.ts b/app/src/server/loaders.ts
+index 47c0e03..a5c59a9 100644
+--- a/app/src/server/loaders.ts
++++ b/app/src/server/loaders.ts
+@@ -7,6 +7,7 @@ import type {
+   AbilityVM,
+   Card,
+   EvolutionNode,
++  FavoritesVM,
+   HomeVM,
+   MoveRow,
+   MoveTableVM,
+@@ -354,6 +355,16 @@ export async function loadTypes(): Promise<TypesVM> {
+   return { types: types.map((t) => ({ name: t.name, label: englishName(t.names, t.name) })) };
+ }
+ 
++/** The favorite species (by API name) that the API knows, ordered by dex number. */
++export async function loadFavorites(names: string[]): Promise<FavoritesVM> {
++  if (!names.length) return { pokemon: [] };
++  const wanted = new Set(names);
++  const species = await speciesNames();
++  const pokemon: Card[] = [];
++  for (const [id, name] of species) if (wanted.has(name)) pokemon.push({ id, name });
++  return { pokemon: pokemon.sort((a, b) => a.id - b.id) };
++}
++
+ const RELATIONS: [string, string][] = [
+   ['Super effective against', 'double_damage_to'],
+   ['Not very effective against', 'half_damage_to'],
+@@ -403,6 +414,8 @@ export async function loadPageData(path: string): Promise<unknown> {
+       return name === undefined ? loadHome() : null;
+     case 'types':
+       return name === undefined ? loadTypes() : null;
++    case 'favorites':
++      return name === undefined ? loadFavorites((url.searchParams.get('names') ?? '').split(',').filter(Boolean)) : null;
+     case 'pokemon':
+       return name ? loadPokemon(name, url.searchParams.get('game')) : null;
+     case 'moves':
+diff --git a/app/src/styles.css b/app/src/styles.css
+index 13b93cd..911c348 100644
+--- a/app/src/styles.css
++++ b/app/src/styles.css
+@@ -238,7 +238,7 @@ select {
+ 
+ .filters {
+   display: grid;
+-  grid-template-columns: 2fr 1fr 1fr;
++  grid-template-columns: 2fr 1fr 1fr 1fr;
+   gap: var(--space-3);
+   margin-bottom: var(--space-4);
+ }
+@@ -376,6 +376,37 @@ select {
+   margin-bottom: var(--space-4);
+ }
+ 
++.favorite-button {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  min-height: 2.5rem;
++  margin-bottom: var(--space-4);
++  padding: var(--space-2) var(--space-4);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-pill);
++  background-color: var(--color-surface);
++  color: var(--color-text);
++  font: inherit;
++  font-weight: var(--weight-semibold);
++  cursor: pointer;
++}
++
++.favorite-button:hover {
++  border-color: var(--color-accent);
++}
++
++.favorite-button[aria-pressed='true'] {
++  border-color: var(--color-accent);
++  background-color: var(--color-accent);
++  color: var(--color-on-accent);
++}
++
++.favorite-button__icon {
++  font-size: var(--text-lg);
++  line-height: 1;
++}
++
+ .pokemon-summary__flavor {
+   margin-top: var(--space-4);
+ }

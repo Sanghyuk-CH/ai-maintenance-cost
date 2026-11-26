@@ -1,0 +1,389 @@
+diff --git a/app/index.html b/app/index.html
+index ae2b346..badf450 100644
+--- a/app/index.html
++++ b/app/index.html
+@@ -16,6 +16,7 @@
+           <ul>
+             <li><a href="/" data-nav="pokemon">Pokémon</a></li>
+             <li><a href="/types" data-nav="types">Types</a></li>
++            <li><a href="/favorites" data-nav="favorites">Favorites</a></li>
+           </ul>
+         </nav>
+       </div>
+diff --git a/app/server.mjs b/app/server.mjs
+index 5069e84..f2b041a 100644
+--- a/app/server.mjs
++++ b/app/server.mjs
+@@ -28,7 +28,7 @@ const indexHtml = fs
+   .replace('__API_BASE_URL__', JSON.stringify(API_BASE_URL).slice(1, -1).replace(/</g, '\\u003c'));
+ 
+ // Paths the client router knows about; anything else gets a 404 status (same app shell).
+-const ROUTES = [/^\/$/, /^\/types\/?$/, /^\/types\/[^/]+\/?$/, /^\/pokemon\/[^/]+\/?$/, /^\/moves\/[^/]+\/?$/, /^\/abilities\/[^/]+\/?$/];
++const ROUTES = [/^\/$/, /^\/types\/?$/, /^\/types\/[^/]+\/?$/, /^\/favorites\/?$/, /^\/pokemon\/[^/]+\/?$/, /^\/moves\/[^/]+\/?$/, /^\/abilities\/[^/]+\/?$/];
+ 
+ function sendIndex(res, status) {
+   res.writeHead(status, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
+diff --git a/app/src/favorites.ts b/app/src/favorites.ts
+new file mode 100644
+index 0000000..32e1e51
+--- /dev/null
++++ b/app/src/favorites.ts
+@@ -0,0 +1,27 @@
++// Favorite species, kept in this browser's localStorage as a JSON array of species IDs.
++
++const KEY = 'pokedex:favorites';
++
++export function favoriteIds(): Set<number> {
++  try {
++    const raw = JSON.parse(localStorage.getItem(KEY) ?? '[]');
++    return new Set(Array.isArray(raw) ? raw.filter((n): n is number => Number.isInteger(n)) : []);
++  } catch {
++    return new Set();
++  }
++}
++
++export const isFavorite = (id: number) => favoriteIds().has(id);
++
++/** Sets whether a species is a favorite; returns the new state. */
++export function setFavorite(id: number, favorite: boolean): boolean {
++  const ids = favoriteIds();
++  if (favorite) ids.add(id);
++  else ids.delete(id);
++  try {
++    localStorage.setItem(KEY, JSON.stringify([...ids].sort((a, b) => a - b)));
++  } catch {
++    // Storage unavailable (e.g. disabled); the state just won't persist.
++  }
++  return favorite;
++}
+diff --git a/app/src/main.ts b/app/src/main.ts
+index b8a5ea9..d660a8b 100644
+--- a/app/src/main.ts
++++ b/app/src/main.ts
+@@ -7,21 +7,28 @@ import { renderPokemon } from './pages/pokemon';
+ import { renderMove } from './pages/move';
+ import { renderAbility } from './pages/ability';
+ import { renderTypes, renderType } from './pages/types';
++import { renderFavorites } from './pages/favorites';
+ 
+ export interface PageContext {
+   main: HTMLElement;
+   url: URL;
+   /** False once the user has navigated elsewhere; pages should stop updating the DOM. */
+   isCurrent: () => boolean;
++  /**
++   * Shows what has been rendered so far while the page is still loading, but only when
++   * there's no previous page to keep on screen (the initial load).
++   */
++  preview: () => void;
+ }
+ 
+-export type PageResult = { title: string; nav?: 'pokemon' | 'types'; ready?: Promise<void> };
++export type PageResult = { title: string; nav?: 'pokemon' | 'types' | 'favorites'; ready?: Promise<void> };
+ type Page = (ctx: PageContext, ...params: string[]) => Promise<PageResult>;
+ 
+ const routes: [RegExp, Page][] = [
+   [/^\/$/, renderHome],
+   [/^\/types\/?$/, renderTypes],
+   [/^\/types\/([^/]+)\/?$/, renderType],
++  [/^\/favorites\/?$/, renderFavorites],
+   [/^\/pokemon\/([^/]+)\/?$/, renderPokemon],
+   [/^\/moves\/([^/]+)\/?$/, renderMove],
+   [/^\/abilities\/([^/]+)\/?$/, renderAbility],
+@@ -62,6 +69,9 @@ async function render(scrollToTop: boolean): Promise<void> {
+   const id = ++navigation;
+   const url = new URL(location.href);
+   const isCurrent = () => id === navigation;
++  const preview = () => {
++    if (isCurrent() && !main.hasChildNodes()) main.append(target);
++  };
+   main.setAttribute('aria-busy', 'true');
+   if (scrollToTop) window.scrollTo(0, 0);
+ 
+@@ -73,7 +83,7 @@ async function render(scrollToTop: boolean): Promise<void> {
+     if (!match) result = renderNotFound(target);
+     else {
+       const params = match[0]!.slice(1).map((p) => decodeURIComponent(p));
+-      result = await match[1]({ main: target, url, isCurrent }, ...params);
++      result = await match[1]({ main: target, url, isCurrent, preview }, ...params);
+     }
+   } catch (err) {
+     if (!isCurrent()) return;
+diff --git a/app/src/pages/favorites.ts b/app/src/pages/favorites.ts
+new file mode 100644
+index 0000000..a18482f
+--- /dev/null
++++ b/app/src/pages/favorites.ts
+@@ -0,0 +1,19 @@
++import { allSpecies } from '../api';
++import { cardList } from '../components';
++import { fragment, h } from '../dom';
++import { favoriteIds } from '../favorites';
++import type { PageContext, PageResult } from '../main';
++
++export async function renderFavorites({ main }: PageContext): Promise<PageResult> {
++  const ids = favoriteIds();
++  // Names and dex numbers come from the API; allSpecies is ordered by dex number.
++  const cards = ids.size ? (await allSpecies()).filter((s) => ids.has(s.id)) : [];
++  main.append(
++    fragment(
++      h('h1', null, 'Favorites'),
++      h('p', { class: 'count' }, cards.length ? `${cards.length} Pokémon` : 'No favorites yet'),
++      cards.length ? cardList(cards) : null,
++    ),
++  );
++  return { title: 'Favorites', nav: 'favorites' };
++}
+diff --git a/app/src/pages/home.ts b/app/src/pages/home.ts
+index 032e247..50cbd8a 100644
+--- a/app/src/pages/home.ts
++++ b/app/src/pages/home.ts
+@@ -7,6 +7,7 @@ import type { PageContext, PageResult } from '../main';
+ const PAGE_SIZE = 48;
+ 
+ interface Entry extends CardData {
++  label: string;
+   search: string;
+   typeNames: Set<string>;
+   generation: string | undefined;
+@@ -16,9 +17,18 @@ interface Filters {
+   q: string;
+   type: string;
+   generation: string;
++  sort: Sort;
+   page: number;
+ }
+ 
++type Sort = '' | 'name-asc' | 'name-desc';
++const SORTS: [Sort, string][] = [
++  ['', 'Dex number'],
++  ['name-asc', 'Name (A–Z)'],
++  ['name-desc', 'Name (Z–A)'],
++];
++const isSort = (v: string | null): v is Sort => SORTS.some(([value]) => value === v);
++
+ function readFilters(url: URL): Filters {
+   const p = url.searchParams;
+   const page = Number.parseInt(p.get('page') ?? '1', 10);
+@@ -26,6 +36,7 @@ function readFilters(url: URL): Filters {
+     q: p.get('q') ?? '',
+     type: p.get('type') ?? '',
+     generation: p.get('generation') ?? '',
++    sort: isSort(p.get('sort')) ? (p.get('sort') as Sort) : '',
+     page: Number.isFinite(page) && page > 0 ? page : 1,
+   };
+ }
+@@ -35,12 +46,40 @@ function filtersToQuery(f: Filters): string {
+   if (f.q) p.set('q', f.q);
+   if (f.type) p.set('type', f.type);
+   if (f.generation) p.set('generation', f.generation);
++  if (f.sort) p.set('sort', f.sort);
+   if (f.page > 1) p.set('page', String(f.page));
+   const s = p.toString();
+   return s ? `/?${s}` : '/';
+ }
+ 
+-export async function renderHome({ main, url }: PageContext): Promise<PageResult> {
++export async function renderHome({ main, url, preview }: PageContext): Promise<PageResult> {
++  const filters = readFilters(url);
++
++  // The sort control needs no API data, so it's shown straight away on the initial load.
++  const sortSelect = h(
++    'select',
++    { id: 'filter-sort', name: 'sort' },
++    SORTS.map(([value, label]) => h('option', { value, selected: value === filters.sort }, label)),
++  );
++  const form = h(
++    'form',
++    { class: 'filters', role: 'search', onsubmit: (e: Event) => e.preventDefault() },
++    h('div', { class: 'field' }, h('label', { for: 'filter-sort' }, 'Sort'), sortSelect),
++  );
++  // Until the data has loaded, a sort change only updates the URL; it's applied on load.
++  let applyFilters = (replace: boolean) => {
++    filters.page = 1;
++    const href = filtersToQuery(filters);
++    if (replace) history.replaceState(null, '', href);
++    else history.pushState(null, '', href);
++  };
++  sortSelect.addEventListener('change', () => {
++    filters.sort = isSort(sortSelect.value) ? sortSelect.value : '';
++    applyFilters(false);
++  });
++  main.append(h('h1', null, 'Pokémon'), form);
++  preview();
++
+   const [species, types, generations] = await Promise.all([allSpecies(), allTypes(), allGenerations()]);
+ 
+   // Types of each default Pokémon (same ID as its species), in slot order.
+@@ -64,14 +103,13 @@ export async function renderHome({ main, url }: PageContext): Promise<PageResult
+       id: s.id,
+       name: s.name,
+       types: t,
++      label: humanize(s.name),
+       search: humanize(s.name).toLowerCase(),
+       typeNames: new Set(t.map((x) => x.name)),
+       generation: generationById.get(s.id),
+     };
+   });
+ 
+-  const filters = readFilters(url);
+-
+   const search = h('input', { id: 'filter-q', type: 'search', name: 'q', value: filters.q, autocomplete: 'off', spellcheck: 'false' });
+   const typeSelect = h(
+     'select',
+@@ -95,6 +133,10 @@ export async function renderHome({ main, url }: PageContext): Promise<PageResult
+         (!filters.type || e.typeNames.has(filters.type)) &&
+         (!filters.generation || e.generation === filters.generation),
+     );
++    if (filters.sort) {
++      const dir = filters.sort === 'name-desc' ? -1 : 1;
++      matches.sort((a, b) => dir * a.label.localeCompare(b.label) || a.id - b.id);
++    }
+     const pages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+     const page = Math.min(filters.page, pages);
+     const shown = matches.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
+@@ -117,11 +159,9 @@ export async function renderHome({ main, url }: PageContext): Promise<PageResult
+     );
+   };
+ 
+-  const applyFilters = (replace: boolean) => {
+-    filters.page = 1;
+-    const href = filtersToQuery(filters);
+-    if (replace) history.replaceState(null, '', href);
+-    else history.pushState(null, '', href);
++  const updateUrl = applyFilters;
++  applyFilters = (replace: boolean) => {
++    updateUrl(replace);
+     update();
+   };
+ 
+@@ -145,17 +185,12 @@ export async function renderHome({ main, url }: PageContext): Promise<PageResult
+ 
+   update();
+ 
+-  main.append(
+-    h('h1', null, 'Pokémon'),
+-    h(
+-      'form',
+-      { class: 'filters', role: 'search', onsubmit: (e: Event) => e.preventDefault() },
+-      h('div', { class: 'field field--search' }, h('label', { for: 'filter-q' }, 'Search'), search),
+-      h('div', { class: 'field' }, h('label', { for: 'filter-type' }, 'Type'), typeSelect),
+-      h('div', { class: 'field' }, h('label', { for: 'filter-generation' }, 'Generation'), genSelect),
+-    ),
+-    results,
++  form.prepend(
++    h('div', { class: 'field field--search' }, h('label', { for: 'filter-q' }, 'Search'), search),
++    h('div', { class: 'field' }, h('label', { for: 'filter-type' }, 'Type'), typeSelect),
++    h('div', { class: 'field' }, h('label', { for: 'filter-generation' }, 'Generation'), genSelect),
+   );
++  main.append(results);
+ 
+   return { title: 'Pokédex', nav: 'pokemon' };
+ }
+diff --git a/app/src/pages/pokemon.ts b/app/src/pages/pokemon.ts
+index 1b3f753..618d7e9 100644
+--- a/app/src/pages/pokemon.ts
++++ b/app/src/pages/pokemon.ts
+@@ -3,6 +3,7 @@ import { section, typeBadge } from '../components';
+ import { fragment, h, type Child } from '../dom';
+ import { EM_DASH, dexNumber, englishName, humanize, latestEnglishFlavorText, orDash } from '../format';
+ import type { PageContext, PageResult } from '../main';
++import { isFavorite, setFavorite } from '../favorites';
+ 
+ const STAT_LABELS: Record<string, string> = {
+   hp: 'HP',
+@@ -45,7 +46,7 @@ export async function renderPokemon(ctx: PageContext, name: string): Promise<Pag
+         'div',
+         { class: 'pokemon-hero__info' },
+         h('p', { class: 'pokemon-hero__dex' }, dexNumber(species.id)),
+-        h('h1', null, title),
++        h('div', { class: 'pokemon-hero__title' }, h('h1', null, title), favoriteButton(species.id)),
+         genus ? h('p', { class: 'pokemon-hero__genus' }, genus) : null,
+         h(
+           'ul',
+@@ -71,6 +72,18 @@ export async function renderPokemon(ctx: PageContext, name: string): Promise<Pag
+   return { title, nav: 'pokemon', ready };
+ }
+ 
++function favoriteButton(id: number): HTMLButtonElement {
++  const button = h('button', { type: 'button', class: 'favorite-button', 'aria-pressed': String(isFavorite(id)) },
++    h('span', { class: 'favorite-button__icon', 'aria-hidden': 'true' }),
++    'Favorite',
++  );
++  button.addEventListener('click', () => {
++    const next = setFavorite(id, button.getAttribute('aria-pressed') !== 'true');
++    button.setAttribute('aria-pressed', String(next));
++  });
++  return button;
++}
++
+ function statsSection(pokemon: Pokemon): HTMLElement {
+   const total = pokemon.stats.reduce((sum, s) => sum + s.base_stat, 0);
+   const row = (label: string, value: number, max: number, cls?: string) =>
+diff --git a/app/src/style.css b/app/src/style.css
+index 98f2a84..d8cf217 100644
+--- a/app/src/style.css
++++ b/app/src/style.css
+@@ -254,7 +254,7 @@ a.type-badge:hover {
+ 
+ .filters {
+   display: grid;
+-  grid-template-columns: 2fr 1fr 1fr;
++  grid-template-columns: 2fr 1fr 1fr 1fr;
+   gap: var(--space-4);
+   margin-bottom: var(--space-4);
+ }
+@@ -341,6 +341,53 @@ input[type='search'] {
+   margin: 0;
+ }
+ 
++.pokemon-hero__title {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--space-3);
++}
++
++.favorite-button {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  font: inherit;
++  font-size: var(--text-sm);
++  font-weight: var(--weight-semibold);
++  color: var(--color-text);
++  background-color: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-pill);
++  padding: var(--space-1) var(--space-3);
++  cursor: pointer;
++}
++
++.favorite-button:hover {
++  border-color: var(--color-accent);
++}
++
++.favorite-button:focus-visible {
++  outline: 2px solid var(--color-focus);
++  outline-offset: 2px;
++}
++
++.favorite-button__icon::before {
++  content: '\2606';
++  color: var(--color-text-muted);
++}
++
++.favorite-button[aria-pressed='true'] {
++  color: var(--color-on-accent);
++  background-color: var(--color-accent);
++  border-color: var(--color-accent);
++}
++
++.favorite-button[aria-pressed='true'] .favorite-button__icon::before {
++  content: '\2605';
++  color: var(--color-on-accent);
++}
++
+ .pokemon-hero__dex,
+ .pokemon-hero__genus {
+   color: var(--color-text-muted);

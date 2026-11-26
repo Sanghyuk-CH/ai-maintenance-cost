@@ -1,0 +1,444 @@
+diff --git a/app/index.html b/app/index.html
+index 69d23cf..e6825f3 100644
+--- a/app/index.html
++++ b/app/index.html
+@@ -15,6 +15,7 @@
+           <ul class="nav-list">
+             <li><a href="/">Pokémon</a></li>
+             <li><a href="/types">Types</a></li>
++            <li><a href="/favorites">Favorites</a></li>
+           </ul>
+         </nav>
+       </div>
+diff --git a/app/server.mjs b/app/server.mjs
+index ced96bf..131bf85 100644
+--- a/app/server.mjs
++++ b/app/server.mjs
+@@ -36,7 +36,7 @@ const RESOURCE_ROUTES = [
+   [/^\/abilities\/([^/]+)\/?$/, 'ability'],
+   [/^\/types\/([^/]+)\/?$/, 'type'],
+ ];
+-const STATIC_ROUTES = [/^\/$/, /^\/types\/?$/];
++const STATIC_ROUTES = [/^\/$/, /^\/types\/?$/, /^\/favorites\/?$/];
+ 
+ async function pageStatus(pathname) {
+   if (STATIC_ROUTES.some((re) => re.test(pathname))) return 200;
+diff --git a/app/src/components.ts b/app/src/components.ts
+index 51c5b06..bd604c7 100644
+--- a/app/src/components.ts
++++ b/app/src/components.ts
+@@ -7,6 +7,8 @@ export interface Page {
+   content: Child;
+   /** Called once the content is in the document. */
+   mounted?: () => void;
++  /** Settles once content that loads after the page is shown has rendered; a rejection shows the error page. */
++  ready?: Promise<void>;
+ }
+ 
+ /** A region named by its heading. */
+diff --git a/app/src/favorites.ts b/app/src/favorites.ts
+new file mode 100644
+index 0000000..5ecb0eb
+--- /dev/null
++++ b/app/src/favorites.ts
+@@ -0,0 +1,31 @@
++/** Favorite species, kept in this browser's localStorage as a list of species IDs. */
++const KEY = 'pokedex:favorites';
++
++export function favoriteIds(): Set<number> {
++  try {
++    const parsed: unknown = JSON.parse(localStorage.getItem(KEY) ?? '[]');
++    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is number => Number.isInteger(id) && id > 0) : []);
++  } catch {
++    return new Set();
++  }
++}
++
++function save(ids: Set<number>): void {
++  try {
++    localStorage.setItem(KEY, JSON.stringify([...ids].sort((a, b) => a - b)));
++  } catch {
++    // Storage unavailable (private mode, quota): the toggle still works for this page view.
++  }
++}
++
++export const isFavorite = (id: number): boolean => favoriteIds().has(id);
++
++/** Flips a species' favorite state and returns the new state. */
++export function toggleFavorite(id: number): boolean {
++  const ids = favoriteIds();
++  const next = !ids.has(id);
++  if (next) ids.add(id);
++  else ids.delete(id);
++  save(ids);
++  return next;
++}
+diff --git a/app/src/main.ts b/app/src/main.ts
+index f3c6b6a..37dd50a 100644
+--- a/app/src/main.ts
++++ b/app/src/main.ts
+@@ -4,6 +4,7 @@ import { NotFoundError } from './api';
+ import type { Page } from './components';
+ import { h, replaceChildren } from './dom';
+ import { abilityPage } from './pages/ability';
++import { favoritesPage } from './pages/favorites';
+ import { homePage } from './pages/home';
+ import { movePage } from './pages/move';
+ import { errorPage, notFoundPage } from './pages/not-found';
+@@ -21,6 +22,7 @@ const ROUTES: Route[] = [
+   [/^\/moves\/([^/]+)\/?$/, ([, name]) => movePage(decode(name))],
+   [/^\/abilities\/([^/]+)\/?$/, ([, name]) => abilityPage(decode(name))],
+   [/^\/types\/?$/, () => typesPage()],
++  [/^\/favorites\/?$/, () => favoritesPage()],
+   [/^\/types\/([^/]+)\/?$/, ([, name]) => typePage(decode(name))],
+ ];
+ 
+@@ -54,16 +56,29 @@ async function render(scroll: 'top' | 'hash' | 'none'): Promise<void> {
+   clearTimeout(loading);
+   if (current !== navigation) return;
+ 
+-  document.title = page.title ? `${page.title} – Pokédex` : 'Pokédex';
+-  replaceChildren(main, page.content);
++  show(page);
++  if (page.ready) {
++    try {
++      await page.ready;
++    } catch (err) {
++      console.error(err);
++      if (current === navigation) show(errorPage());
++    }
++    if (current !== navigation) return;
++  }
+   main.removeAttribute('aria-busy');
+-  page.mounted?.();
+ 
+   const target = url.hash && document.getElementById(decodeURIComponent(url.hash.slice(1)));
+   if (target && scroll !== 'none') target.scrollIntoView();
+   else if (scroll === 'top') window.scrollTo(0, 0);
+ }
+ 
++function show(page: Page): void {
++  document.title = page.title ? `${page.title} – Pokédex` : 'Pokédex';
++  replaceChildren(main, page.content);
++  page.mounted?.();
++}
++
+ function navigate(href: string): void {
+   history.pushState(null, '', href);
+   void render('top');
+diff --git a/app/src/pages/favorites.ts b/app/src/pages/favorites.ts
+new file mode 100644
+index 0000000..d11afeb
+--- /dev/null
++++ b/app/src/pages/favorites.ts
+@@ -0,0 +1,14 @@
++import { speciesList } from '../api';
++import { cardList, count, type Page } from '../components';
++import { h } from '../dom';
++import { favoriteIds } from '../favorites';
++
++export async function favoritesPage(): Promise<Page> {
++  const ids = favoriteIds();
++  // Names come from the API's species list (ordered by dex number); IDs it no longer has are skipped.
++  const species = ids.size ? (await speciesList()).filter((s) => ids.has(s.id)) : [];
++  const body = species.length
++    ? [count(species.length), cardList(species.map((s) => ({ id: s.id, name: s.name })))]
++    : [h('p', { class: 'count empty' }, 'No favorites yet')];
++  return { title: 'Favorites', content: [h('h1', null, 'Favorites'), ...body] };
++}
+diff --git a/app/src/pages/home.ts b/app/src/pages/home.ts
+index 3b8a072..d8f8861 100644
+--- a/app/src/pages/home.ts
++++ b/app/src/pages/home.ts
+@@ -1,23 +1,34 @@
+-import { allGenerations, allTypes, speciesList } from '../api';
++import { allGenerations, allTypes, speciesList, type SpeciesRef } from '../api';
+ import { cardList, count, typeBadges, type Page } from '../components';
+-import { h, replaceChildren } from '../dom';
+-import { englishName, humanize } from '../format';
++import { append, h, replaceChildren } from '../dom';
++import { englishName, humanize, idFromUrl } from '../format';
+ import { updateUrl } from '../url-state';
+ 
+ const PAGE_SIZE = 48;
++const collator = new Intl.Collator('en', { sensitivity: 'base' });
++const compareText = (a: string, b: string): number => collator.compare(a, b);
+ 
+ interface Filters {
+   q: string;
+   type: string;
+   generation: string;
++  sort: Sort;
+   page: number;
+ }
+ 
++type Sort = '' | 'name-asc' | 'name-desc';
++const SORTS: [value: Sort, label: string][] = [
++  ['', 'Dex number'],
++  ['name-asc', 'Name (A–Z)'],
++  ['name-desc', 'Name (Z–A)'],
++];
++
+ function readFilters(params: URLSearchParams): Filters {
+   return {
+     q: params.get('q') ?? '',
+     type: params.get('type') ?? '',
+     generation: params.get('generation') ?? '',
++    sort: (SORTS.find(([value]) => value && value === params.get('sort'))?.[0] ?? '') as Sort,
+     page: Math.max(1, Number.parseInt(params.get('page') ?? '1', 10) || 1),
+   };
+ }
+@@ -27,20 +38,27 @@ function filtersQuery(filters: Filters): string {
+   if (filters.q) params.set('q', filters.q);
+   if (filters.type) params.set('type', filters.type);
+   if (filters.generation) params.set('generation', filters.generation);
++  if (filters.sort) params.set('sort', filters.sort);
+   if (filters.page > 1) params.set('page', String(filters.page));
+   const query = params.toString();
+   return query ? `/?${query}` : '/';
+ }
+ 
+-export async function homePage(url: URL): Promise<Page> {
+-  const [species, types, generations] = await Promise.all([speciesList(), allTypes(), allGenerations()]);
++interface HomeData {
++  species: SpeciesRef[];
++  typeLabels: Map<string, string>;
++  /** Pokémon ID -> its types in slot order, from the type records. */
++  pokemonTypes: Map<number, { slot: number; name: string }[]>;
++  generations: [name: string, label: string][];
++  speciesGeneration: Map<string, string>;
++}
+ 
+-  const typeLabels = new Map(types.map((t) => [t.name, englishName(t)]));
+-  // Pokémon ID -> its types in slot order, from the type records.
++async function loadData(): Promise<HomeData> {
++  const [species, types, generations] = await Promise.all([speciesList(), allTypes(), allGenerations()]);
+   const pokemonTypes = new Map<number, { slot: number; name: string }[]>();
+   for (const type of types) {
+     for (const { slot, pokemon } of type.pokemon) {
+-      const id = Number(pokemon.url.match(/\/(\d+)\/?$/)?.[1]);
++      const id = idFromUrl(pokemon.url);
+       const list = pokemonTypes.get(id) ?? [];
+       list.push({ slot, name: type.name });
+       pokemonTypes.set(id, list);
+@@ -51,14 +69,27 @@ export async function homePage(url: URL): Promise<Page> {
+   for (const generation of generations) {
+     for (const s of generation.pokemon_species) speciesGeneration.set(s.name, generation.name);
+   }
++  return {
++    species,
++    typeLabels: new Map(types.map((t) => [t.name, englishName(t)])),
++    pokemonTypes,
++    generations: generations.map((g) => [g.name, englishName(g)]),
++    speciesGeneration,
++  };
++}
+ 
++/**
++ * The heading and controls render straight away; the options and results that depend on API
++ * data are filled in once it arrives (see `Page.ready`).
++ */
++export async function homePage(url: URL): Promise<Page> {
+   const filters = readFilters(url.searchParams);
+-  if (!typeLabels.has(filters.type)) filters.type = '';
+-  if (!generations.some((g) => g.name === filters.generation)) filters.generation = '';
+-
+   const results = h('div', { class: 'results' });
++  let data: HomeData | undefined;
+ 
+   const renderResults = () => {
++    if (!data) return;
++    const { species, typeLabels, pokemonTypes, speciesGeneration } = data;
+     const needle = filters.q.trim().toLowerCase();
+     const matches = species.filter(
+       (s) =>
+@@ -66,6 +97,11 @@ export async function homePage(url: URL): Promise<Page> {
+         (!filters.type || pokemonTypes.get(s.id)?.some((t) => t.name === filters.type)) &&
+         (!filters.generation || speciesGeneration.get(s.name) === filters.generation),
+     );
++    if (filters.sort) {
++      const direction = filters.sort === 'name-desc' ? -1 : 1;
++      const names = new Map(matches.map((s) => [s.id, humanize(s.name)]));
++      matches.sort((a, b) => direction * compareText(names.get(a.id)!, names.get(b.id)!) || a.id - b.id);
++    }
+     if (!matches.length) {
+       replaceChildren(results, h('p', { class: 'count empty' }, 'No Pokémon found'));
+       return;
+@@ -100,8 +136,7 @@ export async function homePage(url: URL): Promise<Page> {
+ 
+   const update = (changes: Partial<Filters>, replace: boolean) => {
+     Object.assign(filters, changes, { page: 1 });
+-    const next = filtersQuery(filters);
+-    updateUrl(next, replace);
++    updateUrl(filtersQuery(filters), replace);
+     renderResults();
+   };
+ 
+@@ -119,38 +154,43 @@ export async function homePage(url: URL): Promise<Page> {
+     },
+   });
+ 
+-  const select = (id: string, allLabel: string, options: [value: string, label: string][], selected: string, key: keyof Filters) =>
++  const select = (id: string, key: 'type' | 'generation' | 'sort', options: [value: string, label: string][]) =>
+     h(
+       'select',
+       { id, name: key, onChange: (event: Event) => update({ [key]: (event.target as HTMLSelectElement).value }, false) },
+-      h('option', { value: '' }, allLabel),
+-      options.map(([value, label]) => h('option', { value, selected: value === selected }, label)),
++      options.map(([value, label]) => h('option', { value, selected: value === filters[key] }, label)),
+     );
++  const typeSelect = select('type-filter', 'type', [['', 'All types']]);
++  const generationSelect = select('generation-filter', 'generation', [['', 'All generations']]);
++  const sortSelect = select('sort', 'sort', SORTS);
+ 
++  const field = (id: string, label: string, control: HTMLElement, className = 'field') =>
++    h('div', { class: className }, h('label', { for: id }, label), control);
+   const controls = h(
+     'form',
+     { class: 'filters', role: 'search', onSubmit: (event: Event) => event.preventDefault() },
+-    h('div', { class: 'field field-search' }, h('label', { for: 'search' }, 'Search'), search),
+-    h(
+-      'div',
+-      { class: 'field' },
+-      h('label', { for: 'type-filter' }, 'Type'),
+-      select('type-filter', 'All types', [...typeLabels], filters.type, 'type'),
+-    ),
+-    h(
+-      'div',
+-      { class: 'field' },
+-      h('label', { for: 'generation-filter' }, 'Generation'),
+-      select(
+-        'generation-filter',
+-        'All generations',
+-        generations.map((g) => [g.name, englishName(g)]),
+-        filters.generation,
+-        'generation',
+-      ),
+-    ),
++    field('search', 'Search', search, 'field field-search'),
++    field('type-filter', 'Type', typeSelect),
++    field('generation-filter', 'Generation', generationSelect),
++    field('sort', 'Sort', sortSelect),
+   );
+ 
+-  renderResults();
+-  return { title: '', content: [h('h1', null, 'Pokémon'), controls, results] };
++  const loading = window.setTimeout(() => {
++    if (!data) replaceChildren(results, h('p', { class: 'loading' }, 'Loading…'));
++  }, 150);
++  const ready = loadData().then((loaded) => {
++    clearTimeout(loading);
++    const option = (value: string, label: string, selected: string) => h('option', { value, selected: value === selected }, label);
++    if (!loaded.typeLabels.has(filters.type)) filters.type = '';
++    if (!loaded.generations.some(([name]) => name === filters.generation)) filters.generation = '';
++    append(typeSelect, [...loaded.typeLabels].map(([value, label]) => option(value, label, filters.type)));
++    append(generationSelect, loaded.generations.map(([value, label]) => option(value, label, filters.generation)));
++    typeSelect.value = filters.type;
++    generationSelect.value = filters.generation;
++    data = loaded;
++    renderResults();
++  });
++  ready.catch(() => clearTimeout(loading));
++
++  return { title: '', content: [h('h1', null, 'Pokémon'), controls, results], ready };
+ }
+diff --git a/app/src/pages/pokemon.ts b/app/src/pages/pokemon.ts
+index 9f26306..e358ed3 100644
+--- a/app/src/pages/pokemon.ts
++++ b/app/src/pages/pokemon.ts
+@@ -12,6 +12,7 @@ import {
+ import { descriptionList, section, typeBadge, typeBadges, type Page } from '../components';
+ import { h, replaceChildren } from '../dom';
+ import { english, englishName, humanize, dexNumber, latestFlavorText, MISSING, orMissing } from '../format';
++import { isFavorite, toggleFavorite } from '../favorites';
+ import { sortableTable, type Column } from '../table';
+ import { updateUrl } from '../url-state';
+ 
+@@ -39,6 +40,22 @@ export async function pokemonPage(name: string, url: URL): Promise<Page> {
+ 
+   const moves = await movesSection(pokemon, url, typeLabel);
+ 
++  const favoriteButton = h(
++    'button',
++    {
++      type: 'button',
++      class: 'favorite-button',
++      'aria-pressed': String(isFavorite(species.id)),
++      onClick: () => {
++        const pressed = toggleFavorite(species.id);
++        favoriteButton.setAttribute('aria-pressed', String(pressed));
++        favoriteIcon.textContent = pressed ? '★' : '☆';
++      },
++    },
++  );
++  const favoriteIcon = h('span', { class: 'favorite-icon', 'aria-hidden': 'true' }, isFavorite(species.id) ? '★' : '☆');
++  favoriteButton.append(favoriteIcon, 'Favorite');
++
+   const artwork = pokemon.sprites.other?.['official-artwork']?.front_default ?? pokemon.sprites.front_default;
+   const summary = h(
+     'div',
+@@ -48,7 +65,7 @@ export async function pokemonPage(name: string, url: URL): Promise<Page> {
+       'div',
+       { class: 'summary-info' },
+       h('p', { class: 'dex' }, dexNumber(species.id)),
+-      h('h1', null, title),
++      h('div', { class: 'summary-heading' }, h('h1', null, title), favoriteButton),
+       h('p', { class: 'genus' }, english(species.genera)?.genus ?? MISSING),
+       typeBadges([...pokemon.types].sort((a, b) => a.slot - b.slot).map((t) => ({ name: t.type.name, label: typeLabel(t.type.name) }))),
+       descriptionList(
+diff --git a/app/src/style.css b/app/src/style.css
+index 306df4c..a0b28f1 100644
+--- a/app/src/style.css
++++ b/app/src/style.css
+@@ -151,7 +151,7 @@ main > :last-child {
+ 
+ .filters {
+   display: grid;
+-  grid-template-columns: 2fr 1fr 1fr;
++  grid-template-columns: 2fr 1fr 1fr 1fr;
+   gap: var(--space-3);
+   margin-bottom: var(--space-4);
+ }
+@@ -389,7 +389,41 @@ a.type-badge:hover {
+ }
+ 
+ .summary h1 {
+-  margin: 0 0 var(--space-2);
++  margin: 0;
++}
++
++.summary-heading {
++  display: flex;
++  flex-wrap: wrap;
++  align-items: center;
++  gap: var(--space-2) var(--space-4);
++  margin-bottom: var(--space-2);
++}
++
++.favorite-button {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  font: inherit;
++  font-size: var(--text-sm);
++  line-height: var(--leading-normal);
++  color: var(--color-text);
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-pill);
++  padding: var(--space-1) var(--space-3);
++  cursor: pointer;
++}
++
++.favorite-button[aria-pressed='true'] {
++  color: var(--color-on-accent);
++  background: var(--color-accent);
++  border-color: var(--color-accent);
++}
++
++.favorite-icon {
++  font-size: var(--text-base);
++  line-height: 1;
+ }
+ 
+ .summary .dex {

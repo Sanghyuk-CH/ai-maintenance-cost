@@ -1,0 +1,322 @@
+diff --git a/app/app/app.css b/app/app/app.css
+index b08292a..89534e2 100644
+--- a/app/app/app.css
++++ b/app/app/app.css
+@@ -368,6 +368,40 @@ a.type-badge:hover {
+   margin-top: var(--space-3);
+ }
+ 
++.favorite-form {
++  margin-top: var(--space-3);
++}
++
++.favorite-button {
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  font: inherit;
++  font-size: var(--text-sm);
++  line-height: var(--leading-normal);
++  color: var(--color-text);
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-pill);
++  padding: var(--space-1) var(--space-3);
++  cursor: pointer;
++}
++
++.favorite-button:hover {
++  border-color: var(--color-link);
++}
++
++.favorite-button[aria-pressed="true"] {
++  color: var(--color-on-accent);
++  background: var(--color-accent);
++  border-color: var(--color-accent);
++}
++
++.favorite-button__icon {
++  font-size: var(--text-base);
++  line-height: 1;
++}
++
+ .facts {
+   display: flex;
+   flex-wrap: wrap;
+@@ -534,7 +568,7 @@ a.type-badge:hover {
+ 
+ @media (min-width: 48rem) {
+   .filters {
+-    grid-template-columns: 2fr 1fr 1fr;
++    grid-template-columns: 2fr 1fr 1fr 1fr;
+   }
+ 
+   .card-grid {
+diff --git a/app/app/lib/favorites.server.ts b/app/app/lib/favorites.server.ts
+new file mode 100644
+index 0000000..9a2295d
+--- /dev/null
++++ b/app/app/lib/favorites.server.ts
+@@ -0,0 +1,31 @@
++// Favorites live in a cookie in the user's browser, as a list of species IDs. Nothing is
++// stored on the server; names and dex numbers are looked up from the API when rendering.
++
++import { createCookie } from "react-router";
++
++const MAX_FAVORITES = 500; // Keeps the cookie well under browser size limits.
++
++const favoritesCookie = createCookie("favorites", {
++  path: "/",
++  sameSite: "lax",
++  httpOnly: true,
++  maxAge: 60 * 60 * 24 * 365 * 10,
++});
++
++export async function readFavorites(request: Request): Promise<number[]> {
++  let value: unknown;
++  try {
++    value = await favoritesCookie.parse(request.headers.get("Cookie"));
++  } catch {
++    return [];
++  }
++  if (!Array.isArray(value)) return [];
++  return [...new Set(value.filter((id): id is number => Number.isInteger(id) && id > 0))];
++}
++
++/** Adds or removes a species and returns the `Set-Cookie` header value. */
++export async function setFavorite(request: Request, id: number, favorite: boolean): Promise<string> {
++  const current = (await readFavorites(request)).filter((existing) => existing !== id);
++  const next = favorite ? [...current, id].slice(-MAX_FAVORITES) : current;
++  return favoritesCookie.serialize(next);
++}
+diff --git a/app/app/root.tsx b/app/app/root.tsx
+index c056d92..8533eab 100644
+--- a/app/app/root.tsx
++++ b/app/app/root.tsx
+@@ -29,6 +29,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
+                 <li>
+                   <NavLink to="/types">Types</NavLink>
+                 </li>
++                <li>
++                  <NavLink to="/favorites">Favorites</NavLink>
++                </li>
+               </ul>
+             </nav>
+           </div>
+diff --git a/app/app/routes.ts b/app/app/routes.ts
+index 32018a6..af8bfa9 100644
+--- a/app/app/routes.ts
++++ b/app/app/routes.ts
+@@ -7,5 +7,6 @@ export default [
+   route("abilities/:name", "routes/ability.tsx"),
+   route("types", "routes/types.tsx"),
+   route("types/:name", "routes/type.tsx"),
++  route("favorites", "routes/favorites.tsx"),
+   route("*", "routes/not-found.tsx"),
+ ] satisfies RouteConfig;
+diff --git a/app/app/routes/favorites.tsx b/app/app/routes/favorites.tsx
+new file mode 100644
+index 0000000..0ead7c7
+--- /dev/null
++++ b/app/app/routes/favorites.tsx
+@@ -0,0 +1,32 @@
++import type { Route } from "./+types/favorites";
++import { getSpeciesNames, spriteUrl, type CardData } from "~/lib/api.server";
++import { readFavorites } from "~/lib/favorites.server";
++import { CardList, Count } from "~/components/ui";
++import { pageTitle } from "~/lib/format";
++
++export async function loader({ request }: Route.LoaderArgs) {
++  const [ids, names] = await Promise.all([readFavorites(request), getSpeciesNames()]);
++  const cards: CardData[] = ids
++    .filter((id) => names.has(id))
++    .sort((a, b) => a - b)
++    .map((id) => ({ id, name: names.get(id)!, sprite: spriteUrl(id) }));
++  return { cards };
++}
++
++export default function Favorites({ loaderData }: Route.ComponentProps) {
++  const { cards } = loaderData;
++  return (
++    <>
++      <title>{pageTitle("Favorites")}</title>
++      <h1>Favorites</h1>
++      {cards.length === 0 ? (
++        <p className="empty">No favorites yet</p>
++      ) : (
++        <>
++          <Count n={cards.length} />
++          <CardList cards={cards} />
++        </>
++      )}
++    </>
++  );
++}
+diff --git a/app/app/routes/home.tsx b/app/app/routes/home.tsx
+index 9a91dea..ebd2168 100644
+--- a/app/app/routes/home.tsx
++++ b/app/app/routes/home.tsx
+@@ -8,7 +8,18 @@ import { pageTitle } from "~/lib/format";
+ const PAGE_SIZE = 48;
+ const SEARCH_DEBOUNCE_MS = 200;
+ 
+-type Filters = { q: string; type: string; generation: string };
++const SORT_OPTIONS = [
++  { value: "", label: "Dex number" },
++  { value: "name-asc", label: "Name (A–Z)" },
++  { value: "name-desc", label: "Name (Z–A)" },
++] as const;
++type Sort = (typeof SORT_OPTIONS)[number]["value"];
++
++type Filters = { q: string; type: string; generation: string; sort: Sort };
++
++function readSort(value: string | null): Sort {
++  return SORT_OPTIONS.find((option) => option.value === value)?.value ?? "";
++}
+ 
+ function readFilters(search: string | URLSearchParams): Filters & { page: number } {
+   const params = typeof search === "string" ? new URLSearchParams(search) : search;
+@@ -17,6 +28,7 @@ function readFilters(search: string | URLSearchParams): Filters & { page: number
+     q: params.get("q") ?? "",
+     type: params.get("type") ?? "",
+     generation: params.get("generation") ?? "",
++    sort: readSort(params.get("sort")),
+     page: Number.isFinite(page) && page > 0 ? page : 1,
+   };
+ }
+@@ -26,6 +38,7 @@ function listHref(filters: Filters, page = 1): string {
+   if (filters.q.trim()) params.set("q", filters.q.trim());
+   if (filters.type) params.set("type", filters.type);
+   if (filters.generation) params.set("generation", filters.generation);
++  if (filters.sort) params.set("sort", filters.sort);
+   if (page > 1) params.set("page", String(page));
+   const search = params.toString();
+   return search ? `/?${search}` : "/";
+@@ -43,6 +56,11 @@ export async function loader({ request }: Route.LoaderArgs) {
+       (!filters.generation || species.generation === filters.generation),
+   );
+ 
++  if (filters.sort) {
++    const direction = filters.sort === "name-desc" ? -1 : 1;
++    matches.sort((a, b) => direction * a.label.localeCompare(b.label, "en") || a.id - b.id);
++  }
++
+   const totalPages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+   const page = Math.min(filters.page, totalPages);
+   const cards: CardData[] = matches
+@@ -50,7 +68,7 @@ export async function loader({ request }: Route.LoaderArgs) {
+     .map((species) => ({ id: species.id, name: species.name, sprite: spriteUrl(species.id), types: species.types }));
+ 
+   return {
+-    filters: { q: filters.q, type: filters.type, generation: filters.generation },
++    filters: { q: filters.q, type: filters.type, generation: filters.generation, sort: filters.sort },
+     page,
+     totalPages,
+     count: matches.length,
+@@ -155,6 +173,21 @@ export default function Home({ loaderData }: Route.ComponentProps) {
+             ))}
+           </select>
+         </div>
++        <div className="field">
++          <label htmlFor="sort">Sort</label>
++          <select
++            id="sort"
++            name="sort"
++            value={shown.sort}
++            onChange={(event) => go({ ...shown, q: query, sort: readSort(event.currentTarget.value) })}
++          >
++            {SORT_OPTIONS.map((option) => (
++              <option key={option.value} value={option.value}>
++                {option.label}
++              </option>
++            ))}
++          </select>
++        </div>
+       </Form>
+ 
+       {count === 0 ? (
+diff --git a/app/app/routes/pokemon.tsx b/app/app/routes/pokemon.tsx
+index de36b52..0671882 100644
+--- a/app/app/routes/pokemon.tsx
++++ b/app/app/routes/pokemon.tsx
+@@ -1,6 +1,7 @@
+-import { Link, useLocation, useNavigate, useNavigation } from "react-router";
++import { data as withHeaders, Link, useFetcher, useLocation, useNavigate, useNavigation } from "react-router";
+ import type { Route } from "./+types/pokemon";
+ import { getJson, getTypeLabels, requireJson, safeName, typeInfo, type TypeInfo } from "~/lib/api.server";
++import { readFavorites, setFavorite } from "~/lib/favorites.server";
+ import { MovesTable, type MoveRow } from "~/components/moves-table";
+ import { Section, TypeLinks } from "~/components/ui";
+ import { dexNumber, english, englishName, humanize, idFromUrl, latestFlavorText, pageTitle, type NamedRef } from "~/lib/format";
+@@ -33,10 +34,11 @@ export async function loader({ params, request }: Route.LoaderArgs) {
+   const variety = species.varieties.find((v: any) => v.is_default) ?? species.varieties[0];
+   const pokemonId = variety ? idFromUrl(variety.pokemon.url) : species.id;
+ 
+-  const [pokemon, chain, typeLabels] = await Promise.all([
++  const [pokemon, chain, typeLabels, favorites] = await Promise.all([
+     requireJson(`pokemon/${pokemonId}`),
+     species.evolution_chain ? getJson(species.evolution_chain.url) : null,
+     getTypeLabels(),
++    readFavorites(request),
+   ]);
+ 
+   // Version groups in which this Pokémon learns moves, in game order.
+@@ -115,6 +117,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
+   return {
+     id: species.id as number,
+     name: species.name as string,
++    isFavorite: favorites.includes(species.id),
+     displayName: englishName(species.names, species.name),
+     genus: english<{ genus: string; language: { name: string } }>(species.genera)?.genus,
+     flavorText: latestFlavorText(species.flavor_text_entries),
+@@ -133,6 +136,33 @@ export async function loader({ params, request }: Route.LoaderArgs) {
+   };
+ }
+ 
++export async function action({ params, request }: Route.ActionArgs) {
++  const species = await requireJson(`pokemon-species/${safeName(params.name)}`);
++  const favorite = (await request.formData()).get("favorite") === "true";
++  const cookie = await setFavorite(request, species.id, favorite);
++  return withHeaders({ favorite }, { headers: { "Set-Cookie": cookie } });
++}
++
++/** Toggles the favorite cookie; shows the new state right away while the request runs. */
++function FavoriteButton({ name, isFavorite, submitted }: { name: string; isFavorite: boolean; submitted?: boolean }) {
++  const fetcher = useFetcher<typeof action>({ key: `favorite-${name}` });
++  const pending = fetcher.formData?.get("favorite");
++  // Without JavaScript the form posts as a document request, whose loader still sees the
++  // old cookie; the action's result is the current state then.
++  const pressed = pending != null ? pending === "true" : (submitted ?? isFavorite);
++  return (
++    <fetcher.Form method="post" className="favorite-form">
++      <input type="hidden" name="favorite" value={String(!pressed)} />
++      <button type="submit" className="favorite-button" aria-pressed={pressed}>
++        <span className="favorite-button__icon" aria-hidden="true">
++          {pressed ? "★" : "☆"}
++        </span>
++        Favorite
++      </button>
++    </fetcher.Form>
++  );
++}
++
+ function EvolutionList({ nodes }: { nodes: EvolutionNode[] }) {
+   return (
+     <ul className="evolution">
+@@ -146,7 +176,7 @@ function EvolutionList({ nodes }: { nodes: EvolutionNode[] }) {
+   );
+ }
+ 
+-export default function Pokemon({ loaderData }: Route.ComponentProps) {
++export default function Pokemon({ loaderData, actionData }: Route.ComponentProps) {
+   const data = loaderData;
+   const navigate = useNavigate();
+   const location = useLocation();
+@@ -170,6 +200,7 @@ export default function Pokemon({ loaderData }: Route.ComponentProps) {
+           <p className="dex">{dexNumber(data.id)}</p>
+           <h1>{data.displayName}</h1>
+           {data.genus && <p className="genus">{data.genus}</p>}
++          <FavoriteButton name={data.name} isFavorite={data.isFavorite} submitted={actionData?.favorite} />
+           <TypeLinks types={data.types} />
+           <dl className="facts">
+             <div>

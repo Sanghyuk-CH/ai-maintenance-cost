@@ -1,0 +1,307 @@
+diff --git a/app/public/style.css b/app/public/style.css
+index 5694c68..0d4e42e 100644
+--- a/app/public/style.css
++++ b/app/public/style.css
+@@ -260,7 +260,7 @@ a.badge:hover {
+ 
+ .filters {
+   display: grid;
+-  grid-template-columns: 2fr 1fr 1fr;
++  grid-template-columns: 2fr 1fr 1fr 1fr;
+   gap: var(--space-3);
+ }
+ 
+@@ -500,6 +500,47 @@ input[type='search'] {
+   content: ' ▼';
+ }
+ 
++/* Favorite toggle */
++
++.hero__info .favorite-form {
++  margin-top: var(--space-3);
++}
++
++.favorite-button {
++  font: inherit;
++  font-size: var(--text-sm);
++  font-weight: var(--weight-semibold);
++  display: inline-flex;
++  align-items: center;
++  gap: var(--space-2);
++  min-height: 2.5rem;
++  padding: var(--space-2) var(--space-4);
++  color: var(--color-text);
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-pill);
++  cursor: pointer;
++}
++
++.favorite-button[aria-pressed='true'] {
++  color: var(--color-on-accent);
++  background: var(--color-accent);
++  border-color: var(--color-accent);
++}
++
++.favorite-button__icon {
++  font-size: var(--text-base);
++  line-height: 1;
++}
++
++/* Favorites */
++
++.favorites {
++  display: flex;
++  flex-direction: column;
++  gap: var(--space-3);
++}
++
+ /* Types */
+ 
+ .type-grid {
+diff --git a/app/src/components.tsx b/app/src/components.tsx
+index ea9a42c..9afb91e 100644
+--- a/app/src/components.tsx
++++ b/app/src/components.tsx
+@@ -47,6 +47,9 @@ export const renderer = jsxRenderer(({ children, title, scripts }) => (
+               <li>
+                 <a href="/types">Types</a>
+               </li>
++              <li>
++                <a href="/favorites">Favorites</a>
++              </li>
+             </ul>
+           </nav>
+         </div>
+diff --git a/app/src/favorites.ts b/app/src/favorites.ts
+new file mode 100644
+index 0000000..05f2217
+--- /dev/null
++++ b/app/src/favorites.ts
+@@ -0,0 +1,26 @@
++import type { Context } from 'hono';
++import { getCookie, setCookie } from 'hono/cookie';
++
++// Favorites live in a browser cookie as dot-separated species IDs. The server only reads
++// and rewrites the cookie; nothing is stored server-side.
++const COOKIE = 'favorites';
++// Browsers cap cookie lifetimes at 400 days.
++const MAX_AGE = 60 * 60 * 24 * 400;
++
++export function readFavorites(c: Context): Set<number> {
++  const raw = getCookie(c, COOKIE) ?? '';
++  const ids = raw
++    .split('.')
++    .map((s) => Number.parseInt(s, 10))
++    .filter((n) => Number.isInteger(n) && n > 0);
++  return new Set(ids);
++}
++
++export function writeFavorites(c: Context, ids: Set<number>) {
++  setCookie(c, COOKIE, [...ids].sort((a, b) => a - b).join('.'), {
++    path: '/',
++    maxAge: MAX_AGE,
++    sameSite: 'Lax',
++    httpOnly: true,
++  });
++}
+diff --git a/app/src/index.tsx b/app/src/index.tsx
+index 4efa052..a34dc6f 100644
+--- a/app/src/index.tsx
++++ b/app/src/index.tsx
+@@ -4,6 +4,7 @@ import { Hono } from 'hono';
+ import { fileURLToPath } from 'node:url';
+ import { renderer } from './components.js';
+ import { abilityPage } from './pages/ability.js';
++import { favoritesPage, toggleFavorite } from './pages/favorites.js';
+ import { homePage } from './pages/home.js';
+ import { movePage } from './pages/move.js';
+ import { notFoundPage } from './pages/not-found.js';
+@@ -32,6 +33,8 @@ app.get('/moves/:name', movePage);
+ app.get('/abilities/:name', abilityPage);
+ app.get('/types', typesPage);
+ app.get('/types/:name', typePage);
++app.get('/favorites', favoritesPage);
++app.post('/pokemon/:name/favorite', toggleFavorite);
+ 
+ app.notFound(notFoundPage);
+ app.onError((err, c) => {
+diff --git a/app/src/pages/favorites.tsx b/app/src/pages/favorites.tsx
+new file mode 100644
+index 0000000..79a3be5
+--- /dev/null
++++ b/app/src/pages/favorites.tsx
+@@ -0,0 +1,74 @@
++import type { Context } from 'hono';
++import type { FC } from 'hono/jsx';
++import { CardList, Count } from '../components.js';
++import { type CardData, find, speciesIndex } from '../data.js';
++import { readFavorites, writeFavorites } from '../favorites.js';
++import { notFoundPage } from './not-found.js';
++
++/**
++ * Toggle for the Pokémon page. Without JavaScript it's a plain form POST that redirects
++ * back; with htmx the response replaces the form in place.
++ */
++export const FavoriteButton: FC<{ name: string; pressed: boolean }> = ({ name, pressed }) => (
++  <form
++    class="favorite-form"
++    method="post"
++    action={`/pokemon/${name}/favorite`}
++    hx-post={`/pokemon/${name}/favorite`}
++    hx-swap="outerHTML"
++    hx-sync="this:queue all"
++  >
++    <input type="hidden" name="favorite" value={pressed ? 'false' : 'true'} />
++    <button type="submit" class="favorite-button" aria-pressed={pressed ? 'true' : 'false'}>
++      <span class="favorite-button__icon" aria-hidden="true">
++        {pressed ? '★' : '☆'}
++      </span>
++      Favorite
++    </button>
++  </form>
++);
++
++export async function toggleFavorite(c: Context) {
++  const name = c.req.param('name')!.toLowerCase();
++  const species = await find(`pokemon-species/${encodeURIComponent(name)}`);
++  if (!species) return notFoundPage(c);
++
++  const body = await c.req.parseBody();
++  const ids = readFavorites(c);
++  // The form sends the desired state, so repeated submissions are idempotent;
++  // fall back to flipping the current state.
++  const want = body.favorite === 'true' ? true : body.favorite === 'false' ? false : !ids.has(species.id);
++  if (want) ids.add(species.id);
++  else ids.delete(species.id);
++  writeFavorites(c, ids);
++
++  c.header('Cache-Control', 'no-store');
++  if (c.req.header('HX-Request')) return c.html(<FavoriteButton name={species.name} pressed={want} />);
++  return c.redirect(`/pokemon/${species.name}`, 303);
++}
++
++export async function favoritesPage(c: Context) {
++  const ids = readFavorites(c);
++  const { byId } = await speciesIndex();
++  const cards: CardData[] = [...ids]
++    .map((id) => byId.get(id))
++    .filter((s) => s !== undefined)
++    .sort((a, b) => a.id - b.id)
++    .map((s) => ({ id: s.id, name: s.name }));
++
++  c.header('Cache-Control', 'no-store');
++  return c.render(
++    <>
++      <h1>Favorites</h1>
++      {cards.length === 0 ? (
++        <p class="count">No favorites yet</p>
++      ) : (
++        <div class="favorites">
++          <Count n={cards.length} />
++          <CardList cards={cards} />
++        </div>
++      )}
++    </>,
++    { title: 'Favorites' },
++  );
++}
+diff --git a/app/src/pages/home.tsx b/app/src/pages/home.tsx
+index 15edf0a..ea0efec 100644
+--- a/app/src/pages/home.tsx
++++ b/app/src/pages/home.tsx
+@@ -4,14 +4,24 @@ import { type CardData, generations, humanize, speciesIndex, type TypeInfo, type
+ 
+ const PAGE_SIZE = 48;
+ 
+-type Filters = { q: string; type: string; generation: string; page: number };
++const SORTS = [
++  { value: '', label: 'Dex number' },
++  { value: 'name-asc', label: 'Name (A–Z)' },
++  { value: 'name-desc', label: 'Name (Z–A)' },
++] as const;
++type Sort = (typeof SORTS)[number]['value'];
++const isSort = (v: string): v is Sort => SORTS.some((s) => s.value === v);
++
++type Filters = { q: string; type: string; generation: string; sort: Sort; page: number };
+ 
+ function readFilters(c: Context): Filters {
+   const page = Number.parseInt(c.req.query('page') ?? '1', 10);
++  const sort = c.req.query('sort') ?? '';
+   return {
+     q: (c.req.query('q') ?? '').trim(),
+     type: c.req.query('type') ?? '',
+     generation: c.req.query('generation') ?? '',
++    sort: isSort(sort) ? sort : '',
+     page: Number.isFinite(page) && page > 0 ? page : 1,
+   };
+ }
+@@ -22,6 +32,7 @@ function homeUrl(f: Filters): string {
+   if (f.q) params.set('q', f.q);
+   if (f.type) params.set('type', f.type);
+   if (f.generation) params.set('generation', f.generation);
++  if (f.sort) params.set('sort', f.sort);
+   if (f.page > 1) params.set('page', String(f.page));
+   const qs = params.toString();
+   return qs ? `/?${qs}` : '/';
+@@ -37,6 +48,13 @@ async function loadResults(f: Filters) {
+     if (f.generation && !gen?.species.has(s.id)) return false;
+     return true;
+   });
++  if (f.sort) {
++    // The species index is already in dex order; sort by name, ties by dex number.
++    const sign = f.sort === 'name-desc' ? -1 : 1;
++    const keyed = matches.map((s) => ({ s, key: humanize(s.name) }));
++    keyed.sort((a, b) => sign * a.key.localeCompare(b.key, 'en') || a.s.id - b.s.id);
++    matches.splice(0, matches.length, ...keyed.map((k) => k.s));
++  }
+   const totalPages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+   const page = Math.min(f.page, totalPages);
+   const cards: CardData[] = matches
+@@ -104,6 +122,16 @@ const Controls = ({ f, types, gens }: { f: Filters; types: TypeInfo[]; gens: { n
+         ))}
+       </select>
+     </div>
++    <div class="field">
++      <label for="sort-order">Sort</label>
++      <select id="sort-order" name="sort">
++        {SORTS.map((s) => (
++          <option value={s.value} selected={s.value === f.sort}>
++            {s.label}
++          </option>
++        ))}
++      </select>
++    </div>
+     <noscript>
+       <button type="submit">Apply</button>
+     </noscript>
+diff --git a/app/src/pages/pokemon.tsx b/app/src/pages/pokemon.tsx
+index b80987e..56ea9d9 100644
+--- a/app/src/pages/pokemon.tsx
++++ b/app/src/pages/pokemon.tsx
+@@ -12,6 +12,8 @@ import {
+   typeLabel,
+   versionGroupOrders,
+ } from '../data.js';
++import { readFavorites } from '../favorites.js';
++import { FavoriteButton } from './favorites.js';
+ import { notFoundPage } from './not-found.js';
+ 
+ const STAT_LABELS: Record<string, string> = {
+@@ -203,6 +205,8 @@ export async function pokemonPage(c: Context) {
+   const abilities = [...pokemon.abilities].sort((a: any, b: any) => a.slot - b.slot);
+ 
+   c.header('Vary', 'HX-Request');
++  // The favorite state comes from a cookie, so don't let a cached copy go stale.
++  c.header('Cache-Control', 'no-store');
+   return c.render(
+     <>
+       <div class="hero">
+@@ -211,6 +215,7 @@ export async function pokemonPage(c: Context) {
+           <p class="hero__dex">{dexNumber(species.id)}</p>
+           <h1>{title}</h1>
+           {genus && <p class="hero__genus">{genus}</p>}
++          <FavoriteButton name={species.name} pressed={readFavorites(c).has(species.id)} />
+           <TypeLinks names={pokemonTypes} types={types.byName} />
+           <dl class="facts">
+             <div>

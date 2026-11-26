@@ -1,0 +1,350 @@
+diff --git a/app/src/lib/favorites.ts b/app/src/lib/favorites.ts
+new file mode 100644
+index 0000000..af264e9
+--- /dev/null
++++ b/app/src/lib/favorites.ts
+@@ -0,0 +1,39 @@
++// Favorites are kept in a cookie in the browser (species IDs, dot-separated), so the server
++// can render the favorites page and the Favorite button's state. Nothing is stored server-side.
++
++export const FAVORITES_COOKIE = 'favorites';
++export const FAVORITES_MAX_AGE = 60 * 60 * 24 * 365 * 5;
++
++export function parseFavorites(value: string | undefined | null): Set<number> {
++	const ids = new Set<number>();
++	for (const part of (value ?? '').split('.')) {
++		const id = Number(part);
++		if (Number.isInteger(id) && id > 0) ids.add(id);
++	}
++	return ids;
++}
++
++export function serializeFavorites(ids: Iterable<number>): string {
++	return [...ids].sort((a, b) => a - b).join('.');
++}
++
++/** Toggles a species in the given cookie value; returns the new value and state. */
++export function toggleFavorite(value: string | undefined | null, id: number): { value: string; favorite: boolean } {
++	const ids = parseFavorites(value);
++	const favorite = !ids.has(id);
++	if (favorite) ids.add(id);
++	else ids.delete(id);
++	return { value: serializeFavorites(ids), favorite };
++}
++
++/** Reads the favorites cookie in the browser. */
++export function readFavoritesCookie(): string {
++	const match = document.cookie.split(/;\s*/).find((c) => c.startsWith(`${FAVORITES_COOKIE}=`));
++	return match ? decodeURIComponent(match.slice(FAVORITES_COOKIE.length + 1)) : '';
++}
++
++/** Writes the favorites cookie in the browser. */
++export function writeFavoritesCookie(value: string): void {
++	const secure = location.protocol === 'https:' ? '; Secure' : '';
++	document.cookie = `${FAVORITES_COOKIE}=${encodeURIComponent(value)}; Path=/; Max-Age=${FAVORITES_MAX_AGE}; SameSite=Lax${secure}`;
++}
+diff --git a/app/src/lib/filters.ts b/app/src/lib/filters.ts
+index 7e4407d..9bc93f3 100644
+--- a/app/src/lib/filters.ts
++++ b/app/src/lib/filters.ts
+@@ -1,7 +1,20 @@
++export const SORTS = [
++	{ value: '', label: 'Dex number' },
++	{ value: 'name-asc', label: 'Name (A–Z)' },
++	{ value: 'name-desc', label: 'Name (Z–A)' }
++] as const;
++
++export type Sort = (typeof SORTS)[number]['value'];
++
++export function parseSort(value: string | null): Sort {
++	return SORTS.find((s) => s.value === value)?.value ?? '';
++}
++
+ export interface Filters {
+ 	q: string;
+ 	type: string;
+ 	generation: string;
++	sort: Sort;
+ }
+ 
+ export const PAGE_SIZE = 48;
+@@ -12,6 +25,7 @@ export function listUrl(filters: Filters, page = 1): string {
+ 	if (filters.q.trim()) params.set('q', filters.q.trim());
+ 	if (filters.type) params.set('type', filters.type);
+ 	if (filters.generation) params.set('generation', filters.generation);
++	if (filters.sort) params.set('sort', filters.sort);
+ 	if (page > 1) params.set('page', String(page));
+ 	const query = params.toString();
+ 	return query ? `/?${query}` : '/';
+diff --git a/app/src/routes/+layout.svelte b/app/src/routes/+layout.svelte
+index 10930e5..d8756a9 100644
+--- a/app/src/routes/+layout.svelte
++++ b/app/src/routes/+layout.svelte
+@@ -12,6 +12,7 @@
+ 			<ul>
+ 				<li><a href="/">Pokémon</a></li>
+ 				<li><a href="/types">Types</a></li>
++				<li><a href="/favorites">Favorites</a></li>
+ 			</ul>
+ 		</nav>
+ 	</div>
+diff --git a/app/src/routes/+page.server.ts b/app/src/routes/+page.server.ts
+index d651fc3..a55fe7c 100644
+--- a/app/src/routes/+page.server.ts
++++ b/app/src/routes/+page.server.ts
+@@ -1,6 +1,6 @@
+ import { allGenerations, speciesIndex, spriteUrl, typeNames } from '#lib/server/pokeapi.ts';
+ import { englishName } from '#lib/format.ts';
+-import { PAGE_SIZE, type Filters } from '#lib/filters.ts';
++import { PAGE_SIZE, parseSort, type Filters } from '#lib/filters.ts';
+ import type { CardData } from '#lib/types.ts';
+ import type { PageServerLoad } from './$types';
+ 
+@@ -10,7 +10,8 @@ export const load: PageServerLoad = async ({ url }) => {
+ 	const filters: Filters = {
+ 		q: url.searchParams.get('q') ?? '',
+ 		type: url.searchParams.get('type') ?? '',
+-		generation: url.searchParams.get('generation') ?? ''
++		generation: url.searchParams.get('generation') ?? '',
++		sort: parseSort(url.searchParams.get('sort'))
+ 	};
+ 	const query = filters.q.trim().toLowerCase();
+ 
+@@ -20,6 +21,10 @@ export const load: PageServerLoad = async ({ url }) => {
+ 			(!filters.type || entry.types.includes(filters.type)) &&
+ 			(!filters.generation || entry.generation === filters.generation)
+ 	);
++	if (filters.sort) {
++		const direction = filters.sort === 'name-desc' ? -1 : 1;
++		matches.sort((a, b) => direction * a.label.localeCompare(b.label, 'en') || a.id - b.id);
++	}
+ 
+ 	const totalPages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+ 	const requested = Number.parseInt(url.searchParams.get('page') ?? '1', 10);
+diff --git a/app/src/routes/+page.svelte b/app/src/routes/+page.svelte
+index ddc536f..5cc3e46 100644
+--- a/app/src/routes/+page.svelte
++++ b/app/src/routes/+page.svelte
+@@ -2,7 +2,7 @@
+ 	import { afterNavigate, goto } from '$app/navigation';
+ 	import { page } from '$app/state';
+ 	import CardList from '#lib/components/CardList.svelte';
+-	import { listUrl, type Filters } from '#lib/filters.ts';
++	import { listUrl, parseSort, SORTS, type Filters } from '#lib/filters.ts';
+ 	import type { PageProps } from './$types';
+ 
+ 	let { data }: PageProps = $props();
+@@ -76,6 +76,19 @@
+ 			{/each}
+ 		</select>
+ 	</div>
++	<div class="field">
++		<label for="sort">Sort</label>
++		<select
++			id="sort"
++			name="sort"
++			value={data.filters.sort}
++			onchange={(event) => apply({ sort: parseSort(event.currentTarget.value) })}
++		>
++			{#each SORTS as option (option.value)}
++				<option value={option.value}>{option.label}</option>
++			{/each}
++		</select>
++	</div>
+ </form>
+ 
+ {#if data.count === 0}
+@@ -101,7 +114,7 @@
+ 
+ 	.filters {
+ 		display: grid;
+-		grid-template-columns: 2fr 1fr 1fr;
++		grid-template-columns: 2fr 1fr 1fr 1fr;
+ 		gap: var(--space-3);
+ 		margin-bottom: var(--space-4);
+ 	}
+diff --git a/app/src/routes/favorites/+page.server.ts b/app/src/routes/favorites/+page.server.ts
+new file mode 100644
+index 0000000..4908119
+--- /dev/null
++++ b/app/src/routes/favorites/+page.server.ts
+@@ -0,0 +1,15 @@
++import { speciesIndex, spriteUrl } from '#lib/server/pokeapi.ts';
++import { FAVORITES_COOKIE, parseFavorites } from '#lib/favorites.ts';
++import type { CardData } from '#lib/types.ts';
++import type { PageServerLoad } from './$types';
++
++export const load: PageServerLoad = async ({ cookies }) => {
++	const ids = parseFavorites(cookies.get(FAVORITES_COOKIE));
++	if (ids.size === 0) return { cards: [] as CardData[] };
++
++	const index = await speciesIndex();
++	const cards: CardData[] = index
++		.filter((entry) => ids.has(entry.id))
++		.map((entry) => ({ id: entry.id, name: entry.name, label: entry.label, sprite: spriteUrl(entry.id) }));
++	return { cards };
++};
+diff --git a/app/src/routes/favorites/+page.svelte b/app/src/routes/favorites/+page.svelte
+new file mode 100644
+index 0000000..7729c11
+--- /dev/null
++++ b/app/src/routes/favorites/+page.svelte
+@@ -0,0 +1,25 @@
++<script lang="ts">
++	import CardList from '#lib/components/CardList.svelte';
++	import type { PageProps } from './$types';
++
++	let { data }: PageProps = $props();
++</script>
++
++<svelte:head>
++	<title>Favorites – Pokédex</title>
++</svelte:head>
++
++<h1>Favorites</h1>
++
++{#if data.cards.length === 0}
++	<p class="count">No favorites yet</p>
++{:else}
++	<p class="count">{data.cards.length} Pokémon</p>
++	<CardList cards={data.cards} />
++{/if}
++
++<style>
++	h1 {
++		margin-bottom: var(--space-4);
++	}
++</style>
+diff --git a/app/src/routes/pokemon/[name]/+page.server.ts b/app/src/routes/pokemon/[name]/+page.server.ts
+index 95a38bd..22c9b52 100644
+--- a/app/src/routes/pokemon/[name]/+page.server.ts
++++ b/app/src/routes/pokemon/[name]/+page.server.ts
+@@ -10,7 +10,8 @@ import {
+ } from '#lib/server/pokeapi.ts';
+ import { englishName, humanize } from '#lib/format.ts';
+ import type { EvolutionNode } from '#lib/types.ts';
+-import type { PageServerLoad } from './$types';
++import { FAVORITES_COOKIE, FAVORITES_MAX_AGE, parseFavorites, toggleFavorite } from '#lib/favorites.ts';
++import type { Actions, PageServerLoad } from './$types';
+ 
+ interface Species {
+ 	id: number;
+@@ -82,7 +83,7 @@ function toTree(link: ChainLink): EvolutionNode {
+ 	};
+ }
+ 
+-export const load: PageServerLoad = async ({ params, url }) => {
++export const load: PageServerLoad = async ({ params, url, cookies }) => {
+ 	const species = await getOrNotFound<Species>(`pokemon-species/${encodeURIComponent(params.name.toLowerCase())}`);
+ 	// Pages live at the species' API name; send IDs and other spellings there.
+ 	if (species.name !== params.name) redirect(308, `/pokemon/${species.name}${url.search}`);
+@@ -167,6 +168,7 @@ export const load: PageServerLoad = async ({ params, url }) => {
+ 
+ 	return {
+ 		id: species.id,
++		favorite: parseFavorites(cookies.get(FAVORITES_COOKIE)).has(species.id),
+ 		name: species.name,
+ 		title: englishName(species.names, species.name),
+ 		genus: species.genera.find((g) => g.language.name === 'en')?.genus ?? null,
+@@ -185,3 +187,23 @@ export const load: PageServerLoad = async ({ params, url }) => {
+ 		moveTables
+ 	};
+ };
++
++// Without JavaScript the Favorite button submits this form; with it, the page updates the
++// cookie in the browser instead.
++export const actions: Actions = {
++	favorite: async ({ params, url, cookies }) => {
++		const species = await getOrNotFound<Species>(`pokemon-species/${encodeURIComponent(params.name.toLowerCase())}`);
++		const { value } = toggleFavorite(cookies.get(FAVORITES_COOKIE), species.id);
++		cookies.set(FAVORITES_COOKIE, value, {
++			path: '/',
++			maxAge: FAVORITES_MAX_AGE,
++			httpOnly: false,
++			sameSite: 'lax',
++			secure: url.protocol === 'https:'
++		});
++		const search = new URLSearchParams(url.search);
++		for (const key of [...search.keys()]) if (key.startsWith('/')) search.delete(key);
++		const query = search.toString();
++		redirect(303, `/pokemon/${species.name}${query ? `?${query}` : ''}`);
++	}
++};
+diff --git a/app/src/routes/pokemon/[name]/+page.svelte b/app/src/routes/pokemon/[name]/+page.svelte
+index 7cf982d..20d0f5a 100644
+--- a/app/src/routes/pokemon/[name]/+page.svelte
++++ b/app/src/routes/pokemon/[name]/+page.svelte
+@@ -1,8 +1,10 @@
+ <script lang="ts">
++	import { enhance } from '$app/forms';
+ 	import { goto } from '$app/navigation';
+ 	import { page } from '$app/state';
+ 	import MovesTable from '#lib/components/MovesTable.svelte';
+ 	import TypeBadge from '#lib/components/TypeBadge.svelte';
++	import { readFavoritesCookie, toggleFavorite, writeFavoritesCookie } from '#lib/favorites.ts';
+ 	import { dexNumber, MISSING } from '#lib/format.ts';
+ 	import type { EvolutionNode } from '#lib/types.ts';
+ 	import type { PageProps } from './$types';
+@@ -12,6 +14,15 @@
+ 	const STAT_MAX = 255;
+ 	const total = $derived(data.stats.reduce((sum, s) => sum + s.value, 0));
+ 
++	let favorite = $derived(data.favorite);
++
++	function onFavoriteSubmit({ cancel }: { cancel: () => void }) {
++		cancel();
++		const next = toggleFavorite(readFavoritesCookie(), data.id);
++		writeFavoritesCookie(next.value);
++		favorite = next.favorite;
++	}
++
+ 	function selectGame(game: string) {
+ 		const url = new URL(page.url.href);
+ 		url.searchParams.set('game', game);
+@@ -47,6 +58,12 @@
+ 		<div class="info">
+ 			<p class="dex muted">{dexNumber(data.id)}</p>
+ 			<h1>{data.title}</h1>
++			<form class="favorite" method="POST" action="?/favorite" use:enhance={onFavoriteSubmit}>
++				<button type="submit" aria-pressed={favorite}>
++					<span class="star" aria-hidden="true">{favorite ? '★' : '☆'}</span>
++					Favorite
++				</button>
++			</form>
+ 			{#if data.genus}<p class="genus muted">{data.genus}</p>{/if}
+ 			<p class="types">
+ 				{#each data.types as type (type.name)}
+@@ -163,6 +180,33 @@
+ 		padding-top: var(--space-4);
+ 	}
+ 
++	.favorite {
++		margin-top: var(--space-3);
++	}
++
++	.favorite button {
++		display: inline-flex;
++		align-items: center;
++		gap: var(--space-2);
++		height: 2.5rem;
++		padding: 0 var(--space-4);
++		background: var(--color-surface);
++		border: 1px solid var(--color-border);
++		border-radius: var(--radius-md);
++		color: var(--color-text);
++		cursor: pointer;
++	}
++
++	.favorite button:hover {
++		border-color: var(--color-link);
++	}
++
++	.favorite button[aria-pressed='true'] {
++		background: var(--color-accent);
++		border-color: var(--color-accent);
++		color: var(--color-on-accent);
++	}
++
+ 	.genus {
+ 		margin-top: var(--space-1);
+ 	}

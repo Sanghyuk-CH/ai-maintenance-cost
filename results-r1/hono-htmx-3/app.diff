@@ -1,0 +1,270 @@
+diff --git a/app/public/style.css b/app/public/style.css
+index 7129796..f0fdd6f 100644
+--- a/app/public/style.css
++++ b/app/public/style.css
+@@ -142,7 +142,7 @@ main {
+ 
+ .filters {
+   display: grid;
+-  grid-template-columns: 2fr 1fr 1fr;
++  grid-template-columns: 2fr 1fr 1fr 1fr;
+   gap: var(--space-3);
+   margin-bottom: var(--space-4);
+ }
+@@ -539,3 +539,30 @@ a.type-badge:hover {
+     grid-template-columns: 1fr;
+   }
+ }
++
++/* Favorites */
++
++.favorite-form {
++  margin-top: var(--space-4);
++}
++
++.favorite-button {
++  font: inherit;
++  color: var(--color-text);
++  background: var(--color-surface);
++  border: 1px solid var(--color-border);
++  border-radius: var(--radius-md);
++  height: 2.5rem;
++  padding: 0 var(--space-4);
++  cursor: pointer;
++}
++
++.favorite-button[aria-pressed='true'] {
++  color: var(--color-on-accent);
++  background: var(--color-accent);
++  border-color: var(--color-accent);
++}
++
++.favorite-icon {
++  font-size: var(--text-lg);
++}
+diff --git a/app/src/index.tsx b/app/src/index.tsx
+index f253cf4..dafeca3 100644
+--- a/app/src/index.tsx
++++ b/app/src/index.tsx
+@@ -4,6 +4,7 @@ import { Hono, type Context } from 'hono';
+ import { englishName, mainTypes } from './data';
+ import { NotFound } from './views/components';
+ import { AbilityPage, MovePage, TypePage, TypesPage, loadAbility, loadMove, loadType } from './views/details';
++import { FavoriteButton, FavoritesPage, loadFavorites, readFavorites, toggleFavorite } from './views/favorites';
+ import { HomePage, Results, homeUrl, loadHome, parseHomeQuery } from './views/home';
+ import { renderer } from './views/layout';
+ import { MoveTable, MoveTables, PokemonPage, loadMoves, loadPokemon, type SortDir, type SortKey } from './views/pokemon';
+@@ -35,7 +36,18 @@ app.get('/pokemon/:name', async (c) => {
+   const data = await loadPokemon(c.req.param('name'));
+   if (!data) return notFound(c);
+   const moves = await loadMoves(data.pokemon, c.req.query('game'));
+-  return c.render(<PokemonPage data={data} moves={moves} />, { title: englishName(data.species) });
++  // The favorite state comes from a cookie, so the page must not be cached across toggles.
++  c.header('Cache-Control', 'no-store');
++  const favorite = readFavorites(c).has(data.species.name);
++  return c.render(<PokemonPage data={data} moves={moves} favorite={favorite} />, { title: englishName(data.species) });
++});
++
++app.post('/pokemon/:name/favorite', async (c) => {
++  const data = await loadPokemon(c.req.param('name'));
++  if (!data) return notFound(c);
++  const pressed = toggleFavorite(c, data.species.name);
++  if (isPartial(c)) return c.html(<FavoriteButton species={data.species.name} pressed={pressed} />);
++  return c.redirect(`/pokemon/${data.species.name}`, 303);
+ });
+ 
+ app.get('/pokemon/:name/moves', async (c) => {
+@@ -80,6 +92,12 @@ app.get('/abilities/:name', async (c) => {
+   return c.render(<AbilityPage data={data} />, { title: englishName(data.ability) });
+ });
+ 
++app.get('/favorites', async (c) => {
++  c.header('Cache-Control', 'no-store');
++  const cards = await loadFavorites(readFavorites(c));
++  return c.render(<FavoritesPage cards={cards} />, { title: 'Favorites' });
++});
++
+ app.get('/types', async (c) => c.render(<TypesPage types={await mainTypes()} />, { title: 'Types' }));
+ 
+ app.get('/types/:name', async (c) => {
+diff --git a/app/src/views/favorites.tsx b/app/src/views/favorites.tsx
+new file mode 100644
+index 0000000..65e960f
+--- /dev/null
++++ b/app/src/views/favorites.tsx
+@@ -0,0 +1,63 @@
++import type { Context } from 'hono';
++import { getCookie, setCookie } from 'hono/cookie';
++import { allSpecies, type Card } from '../data';
++import { CardList, Count } from './components';
++
++// Favorites live only in the browser, in a cookie holding species API names separated by
++// commas. The server reads it to render pages and rewrites it when a favorite is toggled,
++// but keeps nothing itself.
++const COOKIE = 'favorites';
++const MAX_AGE = 60 * 60 * 24 * 400; // the longest lifetime browsers (and Hono) allow
++const NAME = /^[a-z0-9-]+$/;
++
++export function readFavorites(c: Context): Set<string> {
++  const raw = getCookie(c, COOKIE) ?? '';
++  return new Set(raw.split(',').filter((n) => NAME.test(n)));
++}
++
++/** Adds or removes a species and stores the result; returns whether it is now a favorite. */
++export function toggleFavorite(c: Context, species: string): boolean {
++  const favorites = readFavorites(c);
++  const now = !favorites.delete(species);
++  if (now) favorites.add(species);
++  setCookie(c, COOKIE, [...favorites].join(','), { path: '/', maxAge: MAX_AGE, sameSite: 'Lax', httpOnly: true });
++  return now;
++}
++
++export const FavoriteButton = ({ species, pressed }: { species: string; pressed: boolean }) => (
++  // Works as a plain form post without JS; htmx swaps just the button in place.
++  <form
++    class="favorite-form"
++    method="post"
++    action={`/pokemon/${species}/favorite`}
++    hx-post={`/pokemon/${species}/favorite`}
++    hx-swap="outerHTML"
++    hx-sync="this:queue all"
++  >
++    <button type="submit" class="favorite-button" aria-pressed={pressed ? 'true' : 'false'}>
++      <span class="favorite-icon" aria-hidden="true">
++        {pressed ? '★' : '☆'}
++      </span>{' '}
++      Favorite
++    </button>
++  </form>
++);
++
++export async function loadFavorites(names: Set<string>): Promise<Card[]> {
++  if (names.size === 0) return [];
++  return (await allSpecies()).filter((s) => names.has(s.name));
++}
++
++export const FavoritesPage = ({ cards }: { cards: Card[] }) => (
++  <>
++    <h1>Favorites</h1>
++    {cards.length ? (
++      <>
++        <Count n={cards.length} />
++        <CardList cards={cards} />
++      </>
++    ) : (
++      <p class="count">No favorites yet</p>
++    )}
++  </>
++);
+diff --git a/app/src/views/home.tsx b/app/src/views/home.tsx
+index b0fefef..f43c896 100644
+--- a/app/src/views/home.tsx
++++ b/app/src/views/home.tsx
+@@ -3,7 +3,14 @@ import { CardList, Count } from './components';
+ 
+ export const PAGE_SIZE = 48;
+ 
+-export type HomeQuery = { q: string; type: string; generation: string; page: number };
++export const SORTS = [
++  { value: '', label: 'Dex number' },
++  { value: 'name-asc', label: 'Name (A–Z)' },
++  { value: 'name-desc', label: 'Name (Z–A)' },
++] as const;
++export type HomeSort = (typeof SORTS)[number]['value'];
++
++export type HomeQuery = { q: string; type: string; generation: string; sort: HomeSort; page: number };
+ 
+ export function parseHomeQuery(query: Record<string, string | undefined>): HomeQuery {
+   const page = Number.parseInt(query.page ?? '', 10);
+@@ -11,16 +18,18 @@ export function parseHomeQuery(query: Record<string, string | undefined>): HomeQ
+     q: (query.q ?? '').trim(),
+     type: query.type ?? '',
+     generation: query.generation ?? '',
++    sort: SORTS.find((o) => o.value === query.sort)?.value ?? '',
+     page: Number.isFinite(page) && page > 0 ? page : 1,
+   };
+ }
+ 
+ /** Canonical URL for a filter state: empty and default parameters left out. */
+-export function homeUrl({ q, type, generation, page }: HomeQuery) {
++export function homeUrl({ q, type, generation, sort, page }: HomeQuery) {
+   const params = new URLSearchParams();
+   if (q) params.set('q', q);
+   if (type) params.set('type', type);
+   if (generation) params.set('generation', generation);
++  if (sort) params.set('sort', sort);
+   if (page > 1) params.set('page', String(page));
+   const qs = params.toString();
+   return qs ? `/?${qs}` : '/';
+@@ -37,6 +46,11 @@ export async function loadHome(query: HomeQuery) {
+       (!gen || gen.speciesIds.has(s.id)) &&
+       (!type || typesById.get(s.id)?.some((t) => t.name === type.name)),
+   );
++  if (query.sort) {
++    const sign = query.sort === 'name-desc' ? -1 : 1;
++    const label = new Map(matches.map((s) => [s.id, humanize(s.name)]));
++    matches.sort((a, b) => sign * label.get(a.id)!.localeCompare(label.get(b.id)!) || a.id - b.id);
++  }
+   const totalPages = Math.max(1, Math.ceil(matches.length / PAGE_SIZE));
+   const page = Math.min(query.page, totalPages);
+   const cards: Card[] = matches
+@@ -116,6 +130,16 @@ export const HomePage = ({ data }: { data: HomeData }) => {
+             ))}
+           </select>
+         </div>
++        <div class="field">
++          <label for="sort">Sort</label>
++          <select id="sort" name="sort" hx-get="/" hx-trigger="change" hx-include="closest form" hx-sync="closest form:replace">
++            {SORTS.map((o) => (
++              <option value={o.value} selected={o.value === query.sort}>
++                {o.label}
++              </option>
++            ))}
++          </select>
++        </div>
+       </form>
+       <Results data={data} />
+     </>
+diff --git a/app/src/views/layout.tsx b/app/src/views/layout.tsx
+index 1eb1b76..fa01cec 100644
+--- a/app/src/views/layout.tsx
++++ b/app/src/views/layout.tsx
+@@ -30,6 +30,9 @@ export const renderer = jsxRenderer(({ children, title }) => (
+               <li>
+                 <a href="/types">Types</a>
+               </li>
++              <li>
++                <a href="/favorites">Favorites</a>
++              </li>
+             </ul>
+           </nav>
+         </div>
+diff --git a/app/src/views/pokemon.tsx b/app/src/views/pokemon.tsx
+index 6f7c377..14aff77 100644
+--- a/app/src/views/pokemon.tsx
++++ b/app/src/views/pokemon.tsx
+@@ -1,6 +1,7 @@
+ import { api, apiUrl } from '../api';
+ import { dexNumber, englishName, humanize, latestFlavorText, typeLabel, typeLabels } from '../data';
+ import { Dash, Section, TypeBadge, orDash } from './components';
++import { FavoriteButton } from './favorites';
+ 
+ const STAT_LABELS: Record<string, string> = {
+   hp: 'HP',
+@@ -217,7 +218,7 @@ const Evolution = ({ node }: { node: Chain }) => (
+ 
+ type PokemonData = NonNullable<Awaited<ReturnType<typeof loadPokemon>>>;
+ 
+-export const PokemonPage = ({ data, moves }: { data: PokemonData; moves: MovesData }) => {
++export const PokemonPage = ({ data, moves, favorite }: { data: PokemonData; moves: MovesData; favorite: boolean }) => {
+   const { species, pokemon, chain, labels } = data;
+   const name = englishName(species);
+   const genus = species.genera?.find((g: any) => g.language.name === 'en')?.genus;
+@@ -251,6 +252,7 @@ export const PokemonPage = ({ data, moves }: { data: PokemonData; moves: MovesDa
+             </div>
+           </dl>
+           {flavor && <p class="flavor">{flavor}</p>}
++          <FavoriteButton species={species.name} pressed={favorite} />
+         </div>
+       </div>
+ 

@@ -1,0 +1,88 @@
+{
+  "id": "sveltekit-5",
+  "framework": "sveltekit",
+  "model": "claude-opus-5-5",
+  "effort": "high",
+  "claudeVersion": "2.1.330 (Claude Code)",
+  "started": "2026-11-24T14:04:11.372Z",
+  "ended": "2026-11-24T14:06:45.175Z",
+  "timedOut": false,
+  "outcome": "success",
+  "costUSD": 0.8378306,
+  "wallMin": 2.5518833333333335,
+  "turns": 19,
+  "tokens": {
+    "total": 1000781,
+    "cacheRead": 935753,
+    "uncachedInput": 54144,
+    "output": 10884
+  },
+  "models": [
+    "claude-opus-5-5"
+  ],
+  "toolCalls": {
+    "Bash": 18
+  },
+  "permissionDenials": 0,
+  "touchedOutsideApp": [],
+  "tests": {
+    "total": 70,
+    "passed": 70,
+    "failed": []
+  },
+  "code": {
+    "linesBefore": 1611,
+    "linesAfter": 1756,
+    "filesChanged": 9,
+    "added": 177,
+    "removed": 8,
+    "packageJsonChanged": false,
+    "files": [
+      {
+        "file": "src/lib/favorites.ts",
+        "added": 30,
+        "removed": 0
+      },
+      {
+        "file": "src/lib/server/pokedex.ts",
+        "added": 24,
+        "removed": 1
+      },
+      {
+        "file": "src/routes/+layout.svelte",
+        "added": 1,
+        "removed": 0
+      },
+      {
+        "file": "src/routes/+page.server.ts",
+        "added": 2,
+        "removed": 1
+      },
+      {
+        "file": "src/routes/+page.svelte",
+        "added": 17,
+        "removed": 2
+      },
+      {
+        "file": "src/routes/favorites/+page.server.ts",
+        "added": 7,
+        "removed": 0
+      },
+      {
+        "file": "src/routes/favorites/+page.svelte",
+        "added": 32,
+        "removed": 0
+      },
+      {
+        "file": "src/routes/pokemon/[name]/+page.server.ts",
+        "added": 19,
+        "removed": 4
+      },
+      {
+        "file": "src/routes/pokemon/[name]/+page.svelte",
+        "added": 45,
+        "removed": 0
+      }
+    ]
+  }
+}
